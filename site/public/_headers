@@ -1,0 +1,19 @@
+# Workers Static Assets headers. Entry files are referenced with ?v=<ASSET_VERSION>;
+# module imports (state.js, i18n.js) are not, so keep revalidation short.
+# A stylesheet's URL changes with every deploy (?v=), so a copy past its 5 minutes may be used once more while the
+# browser checks it in the background: no page waits on that round trip. Not for scripts: their module imports carry
+# no version, and an old import next to a new entry file could break.
+/*.css
+  Cache-Control: public, max-age=300, stale-while-revalidate=86400
+/*.js
+  Cache-Control: public, max-age=300, must-revalidate
+/favicon.svg
+  Cache-Control: public, max-age=604800
+/favicon.ico
+  Content-Type: image/x-icon
+  Cache-Control: public, max-age=604800
+/brand/*
+  Cache-Control: public, max-age=604800
+/manifest.webmanifest
+  Content-Type: application/manifest+json
+  Cache-Control: public, max-age=86400

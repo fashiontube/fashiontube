@@ -1,0 +1,34 @@
+FashionTube channel list and channel standard
+Copyright (c) 2026 THiNK UNIVERSE
+
+Licensed under the Creative Commons Attribution 4.0 International License (CC BY 4.0).
+SPDX-License-Identifier: CC-BY-4.0
+Full text: https://creativecommons.org/licenses/by/4.0/legalcode
+Summary:   https://creativecommons.org/licenses/by/4.0/
+
+What this licence covers
+
+  channels/channels-v3.jsonl   the channel list
+  channels/channels-v3.md      the same list as tables
+  docs/STANDARD.md             the standard that decides which channels are on the list
+
+  In these files the licence applies to FashionTube's own work: which channels were selected, the tier each one
+  is filed in, its score and band, and the written reason it is there.
+
+What you may do
+
+  Share and adapt this material for any purpose, commercial use included, as long as you give credit, link to
+  the licence and say whether you changed anything.
+
+How to give credit
+
+  FashionTube channel list (https://fashiontube.org), THiNK UNIVERSE, CC BY 4.0
+
+What this licence does not cover
+
+  - YouTube's data. Channel ids, handles and names identify the channels and are not FashionTube's to license.
+    The published list leaves out YouTube's own figures (subscribers, video counts, last upload).
+  - The channels themselves: their videos, thumbnails and trademarks belong to their owners and to YouTube.
+  - The FashionTube name and logo (site/public/brand/, site/public/favicon.*): not licensed under this or any
+    other licence. A fork uses its own name and logo.
+  - The code and the rest of this repository: MIT License, see LICENSE.

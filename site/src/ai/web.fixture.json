@@ -1,0 +1,234 @@
+{
+ "_note": "Trimmed real responses from POST https://api.deepseek.com/chat/completions (model deepseek-flash, thinking disabled), recorded 2026-11-15 for src/ai/web.test.mjs. ids, signatures, site icons removed; snippets cut to 160 chars.",
+ "search": {
+  "object": "chat.completion",
+  "model": "deepseek-flash",
+  "choices": [
+   {
+    "index": 0,
+    "message": {
+     "role": "assistant",
+     "content": "Matthieu Blazy is Chanel's creative director . The latest show was the Cruise 2026/27 presentation in Sydney on November 5, 2026 .",
+     "annotations": [
+      {
+       "type": "url_citation",
+       "url_citation": {
+        "url": "https://businessoffashion-businessoffashion-prod.web.arc-cdn.net/podcasts/luxury/the-verdict-on-luxury-fashions-designer-reset/",
+        "title": "The Verdict on Luxury Fashion’s Designer Reset",
+        "start_index": 0,
+        "end_index": 44
+       }
+      },
+      {
+       "type": "url_citation",
+       "url_citation": {
+        "url": "https://pressroom.chanel.com/en/fashion/presskit/the-chanel-cruise-2026-27-show-in-sydney/",
+        "title": "The CHANEL Cruise 2026/27 show in Sydney",
+        "start_index": 0,
+        "end_index": 44
+       }
+      },
+      {
+       "type": "url_citation",
+       "url_citation": {
+        "url": "https://pressroom.chanel.com/en/fashion/presskit/cruise-2026-27-show/the-show/decor/",
+        "title": "CRUISE 2026/27 SHOW",
+        "start_index": 0,
+        "end_index": 44
+       }
+      },
+      {
+       "type": "url_citation",
+       "url_citation": {
+        "url": "https://pressroom.chanel.com/en/fashion/presskit/the-chanel-cruise-2026-27-show-in-sydney/",
+        "title": "The CHANEL Cruise 2026/27 show in Sydney",
+        "start_index": 45,
+        "end_index": 128
+       }
+      },
+      {
+       "type": "url_citation",
+       "url_citation": {
+        "url": "https://www.designscene.net/2026/11/chanel-cruise-2027-sydney.html",
+        "title": "Chanel Makes Its Australian Runway Debut in Sydney",
+        "start_index": 45,
+        "end_index": 128
+       }
+      },
+      {
+       "type": "url_citation",
+       "url_citation": {
+        "url": "https://www.elle.com.au/fashion/chanel-cruise-2026-sydney-details/#1",
+        "title": "Everything You Need To Know About Chanel's Cruise 2026/27 Replica Show In Sydney - Skip to content",
+        "start_index": 45,
+        "end_index": 128
+       }
+      }
+     ],
+     "server_tool_calls": [
+      {
+       "index": 0,
+       "calls": [
+        {
+         "index": 0,
+         "type": "deepseek_web_search",
+         "kind": "search",
+         "action": {
+          "type": "search",
+          "queries": [
+           "Who is the creative director of Chanel in 2026?",
+           "Chanel latest show 2026 collection calendar site:chanel.com",
+           "Chanel fashion show November 2026"
+          ]
+         },
+         "status": "completed",
+         "sources": [
+          {
+           "type": "url",
+           "url": "https://businessoffashion-businessoffashion-prod.web.arc-cdn.net/podcasts/luxury/the-verdict-on-luxury-fashions-designer-reset/",
+           "title": "The Verdict on Luxury Fashion’s Designer Reset",
+           "snippet": "On a global scale, Chanel is seeing an immediate commercial payoff under Matthieu Blazy ... - Williams calls Chanel’s revamp under Matthieu Blazy the standout o",
+           "site_name": "Le Karl Spirit lui survivra",
+           "published_at": "2026-10-06T16:00:00+00:00"
+          },
+          {
+           "type": "url",
+           "url": "https://pressroom.chanel.com/en/fashion/presskit/the-chanel-cruise-2026-27-show-in-sydney/",
+           "title": "The CHANEL Cruise 2026/27 show in Sydney",
+           "snippet": "The CHANEL Cruise 2026/27 show in Sydney ... Matthieu Blazy’s first Cruise collection for CHANEL will make a stopover on Thursday 5th November 2026 in Sydney – ",
+           "site_name": "Chanel",
+           "published_at": null
+          },
+          {
+           "type": "url",
+           "url": "https://www.designscene.net/2026/11/chanel-cruise-2027-sydney.html",
+           "title": "Chanel Makes Its Australian Runway Debut in Sydney",
+           "snippet": "Cruise 2026/27 ... Kylie Minogue performance Chanel presented its Cruise 2026/27 collection by Matthieu Blazy in Sydney on November 5, 2026, bringing its mariti",
+           "site_name": "DSCENE MAGAZINE",
+           "published_at": "2026-11-05T16:00:00+00:00"
+          },
+          {
+           "type": "url",
+           "url": "https://pressroom.chanel.com/en/fashion/presskit/cruise-2026-27-show/the-show/decor/",
+           "title": "CRUISE 2026/27 SHOW",
+           "snippet": "CRUISE 2026/27 SHOW #### TUESDAY, APRIL 28TH, 2026 ... The show will be revealed on 28th April at 6.30pm, Paris time. ... which will host an ephemeral boutique ",
+           "site_name": "Chanel",
+           "published_at": null
+          },
+          {
+           "type": "url",
+           "url": "https://www.elle.com/tw/fashion/flash/a74420702/chanel-202627-cruise-sydney/",
+           "title": "香奈兒2026/27 Cruise 度假大秀從南法到南半球雪梨！循著海洋寫下一場自由之旅",
+           "snippet": "香奈兒2026/27 Cruise 度假大秀從南法到南半球雪梨 ... 本次香奈兒 Cruise 度假大秀選址在雪梨坐擁天然砂岩景觀的The Cutaway 舉行，呈現原有秀場氛圍外，細節更藏彩蛋，開場和閉幕都由澳洲模特兒Julia Nobis呈現，更有精靈系超模始祖 Gemma Ward驚喜現身，而凱莉米洛的歌曲有藏",
+           "site_name": "ELLE",
+           "published_at": "2026-11-12T16:00:00+00:00"
+          },
+          {
+           "type": "url",
+           "url": "https://wwd.com/tag/matthieu-blazy/page/4/#1",
+           "title": "Matthieu Blazy - Skip to main content",
+           "snippet": "Matthieu Blazy ### Chanel Spring 2026 Couture ... Chanel to Hold Cruise 2027 Show in Biarritz, France Creative director Matthieu Blazy is due to unveil his debu",
+           "site_name": "WWD",
+           "published_at": "2026-11-02T16:00:00+00:00"
+          },
+          {
+           "type": "url",
+           "url": "https://www.chanel.com/no/fashion/kolleksjon/metiers-art-2026-seoul/",
+           "title": "CHANEL Métiers d’art 2026 Show in Seoul",
+           "snippet": "Først vist frem i New York i desember gjør CHANEL Métiers d’art 2026-kolleksjonen nå et stopp i Seoul, der showet presenteres på Centre Pompidou Hanwha før den ",
+           "site_name": "Chanel",
+           "published_at": null
+          },
+          {
+           "type": "url",
+           "url": "https://www.elle.com.au/fashion/chanel-cruise-2026-sydney-details/#1",
+           "title": "Everything You Need To Know About Chanel's Cruise 2026/27 Replica Show In Sydney - Skip to content",
+           "snippet": "Chanel is bringing its Cruise 2026/27 presentation to Sydney for two replica shows in Barangaroo on Thursday, 5 November 2026. ... For the first time ever, Chan",
+           "site_name": "ELLE Australia",
+           "published_at": "2026-11-04T16:00:00+00:00"
+          },
+          {
+           "type": "url",
+           "url": "https://www.scmp.com/magazines/style/fashion/fashion-news/article/3341486/style-edit-chanels-paris-show-marks-matthieu-blazys-haute-couture-debut?module=inline&pgtype=article#1",
+           "title": "Style Edit: Matthieu Blazy’s haute couture debut for Chanel - Advertisement",
+           "snippet": "Chanel’s Paris show marks Matthieu Blazy’s haute couture debut ... Qualley Chanel’s recently appointed creative director Matthieu Blazy made his much-anticipate",
+           "site_name": "South China Morning Post",
+           "published_at": "2026-01-27T16:00:00+00:00"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    "finish_reason": "stop"
+   }
+  ],
+  "usage": {
+   "prompt_tokens": 7549,
+   "completion_tokens": 59,
+   "total_tokens": 7608,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   },
+   "prompt_cache_hit_tokens": 0,
+   "prompt_cache_miss_tokens": 7549,
+   "server_tool_use": {
+    "tool_search": 3,
+    "tool_fetch": 0,
+    "tool_image_search": 0
+   }
+  }
+ },
+ "read": {
+  "object": "chat.completion",
+  "model": "deepseek-flash",
+  "choices": [
+   {
+    "index": 0,
+    "message": {
+     "role": "assistant",
+     "content": "Chanel staged its first Australian runway show on November 5, 2026, presenting Matthieu Blazy's Cruise 2026/27 collection at The Cutaway beneath Barangaroo Reserve in Sydney, on Gadigal Country. The show followed the collection's April debut in Biarritz and carried over its maritime themes: the little black dress, double C and striped sailor top, reworked in sensory materials. The set featured five interconnected rooms with Art Deco lines, mirrors and objects echoing Gabrielle Chanel's Rue Cambon apartment. Julia Nobis opened and closed, with Gemma Ward, Catherine McNeil and Charlee Fraser among the cast. Guests included Margot Robbie, Nicole Kidman and Kylie Minogue, who performed.",
+     "server_tool_calls": [
+      {
+       "index": 0,
+       "calls": [
+        {
+         "index": 0,
+         "type": "deepseek_read_url",
+         "kind": "read_link",
+         "action": {
+          "type": "read_link",
+          "url": "https://www.designscene.net/2026/11/chanel-cruise-2027-sydney.html"
+         },
+         "status": "completed",
+         "page": {
+          "url": "https://www.designscene.net/2026/11/chanel-cruise-2027-sydney.html",
+          "title": "Chanel Makes Its Australian Runway Debut in Sydney",
+          "published_at": "2026-11-06"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "finish_reason": "stop"
+   }
+  ],
+  "usage": {
+   "prompt_tokens": 1154,
+   "completion_tokens": 150,
+   "total_tokens": 1304,
+   "prompt_tokens_details": {
+    "cached_tokens": 128
+   },
+   "prompt_cache_hit_tokens": 128,
+   "prompt_cache_miss_tokens": 1026,
+   "server_tool_use": {
+    "tool_search": 0,
+    "tool_fetch": 1,
+    "tool_image_search": 0
+   }
+  }
+ }
+}

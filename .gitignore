@@ -1,0 +1,13 @@
+data/
+.DS_Store
+node_modules/
+.env*
+*.key
+__pycache__/
+.venv/
+.wrangler/
+site/screenshots/
+.dev.vars*
+site/seed-shorts/
+site/seed-dev/
+.claude/worktrees/

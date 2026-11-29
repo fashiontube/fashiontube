@@ -1,0 +1,42 @@
+name: Report a problem
+description: A wrong label, a video or channel that should not be listed, or a bug
+title: "Problem: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Labels are written by a language model from a video's title, description and channel information. It does not watch the video, so some labels are wrong, and some videos are listed that should not be. Reports like yours are how those get found.
+
+        For a security problem, do not open an issue: write to hello@fashiontube.org (see `SECURITY.md`).
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of problem is it?
+      options:
+        - A video has a wrong label (format, house, designer, season, person …)
+        - A video should not be listed (not about fashion or beauty, or mainly selling something)
+        - A channel should not be on the list, or is in the wrong tier
+        - The site, the MCP server or the API does something wrong
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: link
+    attributes:
+      label: Link
+      description: The FashionTube or YouTube address of the video, channel or page. For an API problem, the request you sent.
+      placeholder: https://fashiontube.org/v/...
+    validations:
+      required: true
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What is wrong, and what would be right?
+      description: 'For a label: what it says and what it should say. For a channel: the rule of the standard it breaks (G1 to G5, or a filing rule) and what shows it, for example "22 of the last 30 uploads are gaming".'
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: For a bug, how to see it
+      description: What you did, what happened and what you expected. Name the browser and device, or the agent or client you connected.

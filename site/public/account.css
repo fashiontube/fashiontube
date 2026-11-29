@@ -1,0 +1,653 @@
+/* /account (src/account/views.tsx, public/account-page.js). Loaded on this page only.
+   Solid content cards like the AI limit card and the About page's text (docs/DESIGN.md: no glass on content), the
+   page's own tokens for light and dark, logical properties for right-to-left, 44 px touch targets everywhere.
+   One expressive touch, shared with the ask box: the usage gauge carries the AI line's violet-to-warm gradient.
+   Everything else stays in the site's neutrals. */
+
+.acct-page {
+  --acct-danger: #b3261e;
+  --acct-danger-text: #ffffff;
+  --acct-danger-bg: rgb(179 38 30 / 0.07);
+  --acct-ok: #0f766e; /* 5.4:1 on white */
+  --acct-ok-bg: rgb(15 118 110 / 0.09);
+  --acct-warn: #8a5a00; /* 6.1:1 on white */
+  --pick-ink: #5b38e0; /* violet text, 6.2:1 on white, 5.4:1 on its tint */
+  --pick-bg: rgb(118 70 255 / 0.09);
+  --pick-wash: rgb(118 70 255 / 0.045);
+  --card-r: calc(20px * var(--sq, 1));
+  --card-pad: 24px;
+  --line-strong: rgb(0 0 0 / 0.14);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) :is(
+      .acct-page
+    ) {
+    --acct-danger: #ff8a80;
+    --acct-danger-text: #0f0f0f;
+    --acct-danger-bg: rgb(255 138 128 / 0.1);
+    --acct-ok: #5eead4;
+    --acct-ok-bg: rgb(94 234 212 / 0.1);
+    --acct-warn: #fbbf24;
+    --pick-ink: #c9b8ff;
+    --pick-bg: rgb(156 122 255 / 0.16);
+    --pick-wash: rgb(156 122 255 / 0.07);
+    --line-strong: rgb(255 255 255 / 0.18);
+  }
+}
+:root[data-theme="dark"] :is(
+    .acct-page
+  ) {
+  --acct-danger: #ff8a80;
+  --acct-danger-text: #0f0f0f;
+  --acct-danger-bg: rgb(255 138 128 / 0.1);
+  --acct-ok: #5eead4;
+  --acct-ok-bg: rgb(94 234 212 / 0.1);
+  --acct-warn: #fbbf24;
+  --pick-ink: #c9b8ff;
+  --pick-bg: rgb(156 122 255 / 0.16);
+  --pick-wash: rgb(156 122 255 / 0.07);
+  --line-strong: rgb(255 255 255 / 0.18);
+}
+
+.acct-page {
+  max-width: 720px;
+}
+.acct-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.acct-stack[hidden],
+.acct-card[hidden],
+.acct-form[hidden] {
+  display: none;
+}
+
+/* ---------------------------------------------------------------- cards */
+.acct-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+  padding: 20px var(--card-pad) var(--card-pad);
+  border-radius: var(--card-r);
+  corner-shape: squircle;
+  background: var(--bg, #fff);
+  box-shadow: inset 0 0 0 1px var(--separator, rgb(0 0 0 / 0.1));
+  color: var(--text, #0f0f0f);
+}
+.acct-card__h {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+/* a card's small name ("Plan"): sentence case, quieter than a heading */
+.acct-kicker {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.acct-text {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.acct-muted {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.acct-fine {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.acct-muted:empty {
+  display: none;
+}
+
+/* ---------------------------------------------------------------- while /api/me answers
+   The sign-in card's shape in quiet bones (its height, so the page does not jump when it appears); a slow shimmer
+   runs across them, off under reduced motion. */
+.acct-skel {
+  min-height: 300px;
+  gap: 14px;
+}
+.acct-skel__bone {
+  display: block;
+  border-radius: 8px;
+  background: var(--fill);
+  background-image: linear-gradient(100deg, rgb(var(--bg-rgb) / 0) 30%, rgb(var(--bg-rgb) / 0.55) 50%, rgb(var(--bg-rgb) / 0) 70%);
+  background-size: 220% 100%;
+  background-repeat: no-repeat;
+  animation: acct-shimmer 1.6s linear infinite;
+}
+.acct-skel__bone--h {
+  inline-size: 44px;
+  block-size: 44px;
+  border-radius: 50%;
+}
+.acct-skel__bone--line {
+  inline-size: 62%;
+  block-size: 18px;
+}
+.acct-skel__bone--field {
+  inline-size: 100%;
+  block-size: 52px;
+  margin-top: 18px;
+  border-radius: calc(12px * var(--sq, 1));
+}
+.acct-skel__bone--btn {
+  inline-size: 100%;
+  block-size: 50px;
+  border-radius: 999px;
+}
+@keyframes acct-shimmer {
+  from {
+    background-position: 160% 0;
+  }
+  to {
+    background-position: -60% 0;
+  }
+}
+
+/* ---------------------------------------------------------------- sign-in: email, then the code */
+.acct-signin {
+  gap: 18px;
+  padding-block: 28px var(--card-pad);
+}
+.acct-signin__head {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.acct-signin__mark {
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  margin-bottom: 6px;
+  border-radius: 50%;
+  background: var(--fill);
+  color: var(--text);
+}
+.acct-signin__h {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  text-wrap-style: balance;
+}
+.acct-signin__sub {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 15px;
+  line-height: 1.5;
+  text-wrap-style: pretty;
+}
+/* the head's second line follows the step: how it works, then where the code went */
+.acct-signin:not([data-step="email"]) .acct-signin__how,
+.acct-signin[data-step="email"] .acct-sent,
+.acct-sent:empty {
+  display: none;
+}
+.acct-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  justify-items: stretch;
+  max-inline-size: 440px;
+}
+.acct-field {
+  display: grid;
+  gap: 8px;
+  inline-size: 100%;
+}
+.acct-field__label {
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+.acct-input {
+  inline-size: 100%;
+  min-height: 52px;
+  padding-inline: 16px;
+  border-radius: calc(12px * var(--sq, 1));
+  font-size: 17px; /* ≥ 16 px: iOS Safari does not zoom on focus */
+  color: var(--text);
+  transition: box-shadow var(--dur-press);
+}
+.acct-input:focus {
+  box-shadow: 0 0 0 2px var(--focus);
+}
+.acct-signin[data-error] .acct-input {
+  box-shadow: 0 0 0 1.5px var(--acct-danger);
+}
+.acct-sent {
+  overflow-wrap: anywhere;
+}
+.acct-sent b {
+  color: var(--text);
+  font-weight: 600;
+  unicode-bidi: plaintext;
+}
+.acct-main {
+  min-height: 44px;
+  padding: 0 20px;
+  font-size: 15px;
+}
+.acct-form .acct-main {
+  min-height: 50px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.acct-main[disabled] {
+  opacity: 0.55;
+  cursor: default;
+}
+/* a request on its way: the button keeps its size, its label fades and a small ring turns in its place */
+.acct-form[aria-busy="true"] button[type="submit"] {
+  position: relative;
+  color: transparent;
+  opacity: 1;
+}
+.acct-form[aria-busy="true"] button[type="submit"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  inline-size: 20px;
+  block-size: 20px;
+  margin: auto;
+  border: 2px solid var(--accent-contrast);
+  border-inline-end-color: rgb(var(--bg-rgb) / 0.2);
+  border-radius: 50%;
+  animation: acct-spin 0.8s linear infinite;
+}
+@keyframes acct-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+/* six cells, one input: the input lies over the cells, invisible but focused, so typing, pasting and the phone's
+   suggested code all go into it; account-page.js draws its digits into the cells */
+.otp {
+  position: relative;
+  display: block;
+  inline-size: 100%;
+  max-inline-size: 360px;
+}
+.otp__input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  font-size: 16px;
+  letter-spacing: 1em;
+  outline: none;
+  -webkit-text-fill-color: transparent;
+}
+.otp__input::selection {
+  background: transparent;
+}
+.otp__cells {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+.otp__cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  block-size: 56px;
+  border-radius: calc(12px * var(--sq, 1));
+  corner-shape: squircle;
+  background: var(--fill);
+  color: var(--text);
+  font-size: 24px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  transition: box-shadow var(--dur-press), background-color var(--dur-press);
+}
+/* the cell the next digit goes into: a ring and a blinking caret while the field has focus */
+.otp:focus-within .otp__cell.is-next {
+  box-shadow: 0 0 0 2px var(--focus);
+  background: var(--bg);
+}
+.otp:focus-within .otp__cell.is-next:empty::after {
+  content: "";
+  inline-size: 2px;
+  block-size: 26px;
+  border-radius: 1px;
+  background: var(--text);
+  animation: acct-caret 1s steps(1) infinite;
+}
+.otp__cell.is-full {
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.acct-signin[data-error] .otp__cell {
+  box-shadow: inset 0 0 0 1.5px var(--acct-danger);
+}
+.acct-signin[data-error="shake"] .otp__cells {
+  animation: acct-shake 320ms var(--ease-out);
+}
+@keyframes acct-caret {
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes acct-shake {
+  20% {
+    transform: translateX(-6px);
+  }
+  45% {
+    transform: translateX(5px);
+  }
+  70% {
+    transform: translateX(-3px);
+  }
+}
+/* where the six cells cannot be drawn (no :focus-within support is unlikely; no script is the real case: the page's
+   script then never ran, and the plain input shows its own text) */
+.acct-signin:not([data-otp-ready]) .otp__input {
+  position: static;
+  min-height: 52px;
+  padding: 0 16px;
+  border-radius: calc(12px * var(--sq, 1));
+  background: var(--fill);
+  color: var(--text);
+  caret-color: auto;
+  letter-spacing: 0.3em;
+  -webkit-text-fill-color: currentColor;
+}
+.acct-signin:not([data-otp-ready]) .otp__cells {
+  display: none;
+}
+.acct-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  margin: 0;
+}
+.acct-link {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.acct-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.acct-link:disabled {
+  color: var(--text-3);
+  text-decoration: none;
+  cursor: default;
+}
+.acct-link:focus-visible,
+.acct-main:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.acct-status {
+  margin: 0;
+  min-height: 20px; /* the line is kept, so a message never pushes the card */
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.acct-status[data-kind="error"] {
+  color: var(--acct-danger);
+  font-weight: 500;
+}
+/* the sign-in card keeps its message line (no jump when one comes), closer to the form */
+.acct-signin > .acct-status {
+  margin-top: -6px;
+}
+/* in the signed-in cards a message is rare: the line takes no room until there is one */
+[data-acct-panel] .acct-status:empty {
+  display: none;
+}
+.acct-ts:empty {
+  display: none;
+}
+
+/* ---------------------------------------------------------------- signed in: who */
+.acct-who {
+  gap: 16px;
+}
+.acct-who__row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.acct-who__text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+/* the first letter of the address, as on the header's account button */
+.acct-avatar {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 52px;
+  block-size: 52px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1;
+}
+.acct-email {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: break-word; /* before the "@" first (account-page.js puts a break chance there), inside a word last */
+  unicode-bidi: plaintext;
+}
+.acct-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 0;
+}
+.acct-actions .btn .icon {
+  margin-inline-start: -2px;
+}
+
+/* ---------------------------------------------------------------- signed in: today's AI answers */
+.acct-plan-card {
+  gap: 14px;
+}
+
+/* today's AI answers: a ring and its percentage, the time they come back; never the counts */
+.acct-usage {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 14px 16px;
+  border-radius: calc(16px * var(--sq, 1));
+  corner-shape: squircle;
+  background: var(--bg-2);
+}
+.acct-gauge {
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: 64px;
+  block-size: 64px;
+}
+.acct-gauge__svg {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  transform: rotate(-90deg);
+}
+[dir="rtl"] .acct-gauge__svg {
+  transform: rotate(-90deg) scaleY(-1);
+}
+.acct-gauge__track,
+.acct-gauge__fill {
+  fill: none;
+  stroke-width: 5;
+}
+.acct-gauge__track {
+  stroke: var(--fill-2);
+}
+.acct-gauge__fill {
+  stroke-linecap: round;
+  stroke-dasharray: var(--pct, 0) 100;
+  transition: stroke-dasharray 700ms var(--ease-out);
+}
+.acct-gauge[data-empty] .acct-gauge__fill {
+  stroke-opacity: 0;
+}
+.acct-gauge__s1 {
+  stop-color: rgb(var(--ai-cool));
+}
+.acct-gauge__s2 {
+  stop-color: rgb(var(--ai-mid));
+}
+.acct-gauge__s3 {
+  stop-color: rgb(var(--ai-hot));
+}
+.acct-gauge__pct {
+  position: relative;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+.acct-gauge__pct:empty {
+  display: none;
+}
+.acct-usage__text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.acct-usage__h {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.acct-usage__note {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.acct-usage__note:empty {
+  display: none;
+}
+/* 80% and more: the line says so in a warm colour; used up: in the text colour, bold */
+.acct-plan-card[data-line="nearly"] .acct-usage__note {
+  color: var(--acct-warn);
+  font-weight: 600;
+}
+.acct-plan-card:is(
+    [data-line="used_up"]
+  )
+  .acct-usage__note {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------------- your data, the danger zone */
+.acct-danger {
+  color: var(--acct-danger);
+}
+.acct-danger:hover {
+  background: var(--acct-danger-bg);
+}
+.acct-danger--solid,
+.acct-danger--solid:hover {
+  background: var(--acct-danger);
+  color: var(--acct-danger-text);
+}
+.acct-danger-zone {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--separator);
+}
+.acct-confirm {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border-radius: calc(14px * var(--sq, 1));
+  corner-shape: squircle;
+  background: var(--acct-danger-bg);
+}
+.acct-confirm .acct-text {
+  color: var(--text);
+}
+[data-acct-hold].acct-confirm {
+  background: var(--bg-2);
+}
+.acct-confirm[hidden],
+.acct-actions[hidden],
+.acct-danger-zone:has(+ .acct-confirm:not([hidden])) {
+  display: none;
+}
+
+
+@media (max-width: 767.98px) {
+  .acct-page {
+    --card-pad: 18px;
+  }
+  .acct-main {
+    flex: 1 1 auto;
+  }
+  .acct-form .acct-main {
+    inline-size: 100%;
+  }
+  .acct-signin__h {
+    font-size: 21px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acct-skel__bone,
+  .otp__cell,
+  .acct-gauge__fill {
+    animation: none !important;
+    transition: none !important;
+  }
+  .acct-signin[data-error="shake"] .otp__cells,
+  .acct-form[aria-busy="true"] button[type="submit"]::after {
+    animation: none;
+  }
+  .otp:focus-within .otp__cell.is-next:empty::after {
+    animation: none;
+  }
+}

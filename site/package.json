@@ -1,0 +1,25 @@
+{
+  "name": "fashiontube-site",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "wrangler dev --local --infer-origin-from-routes=false",
+    "test": "node --test 'src/**/*.test.mjs'",
+    "seed:local": "bash scripts/seed-local.sh",
+    "typecheck": "tsc --noEmit",
+    "screenshots": "node scripts/screenshots.mjs"
+  },
+  "dependencies": {
+    "hono": "^4.13.22"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261125.1",
+    "playwright": "^1.64.1",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.168.0"
+  }
+}

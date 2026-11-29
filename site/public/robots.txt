@@ -1,0 +1,28 @@
+# FashionTube. Pages worth indexing: home, tiers, shelves, channels, names (/e/), videos, Shorts, guides.
+# Not worth a crawler's time, and costly to compute: search results, answers, sorted and filtered views.
+# Every page worth indexing is in the sitemap (built daily; src/lib/sitemap.ts).
+Sitemap: https://fashiontube.org/sitemap.xml
+
+User-agent: *
+Disallow: /search
+Disallow: /ask
+Disallow: /api/
+Disallow: /mcp
+Disallow: /admin/
+Disallow: /healthz
+Disallow: /guides/play
+Disallow: /lab
+Disallow: /*?*sort=
+Disallow: /*?*fmt=
+Disallow: /*?*type=
+Disallow: /*?*lang=
+
+# Link-index crawlers for SEO tools: they send no visitors.
+User-agent: AhrefsBot
+User-agent: SemrushBot
+User-agent: MJ12bot
+User-agent: DotBot
+User-agent: DataForSeoBot
+User-agent: Barkrowler
+User-agent: BLEXBot
+Disallow: /

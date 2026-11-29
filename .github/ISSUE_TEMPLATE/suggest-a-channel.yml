@@ -1,0 +1,65 @@
+name: Suggest a channel
+description: A YouTube channel that should be in FashionTube
+title: "Channel: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        FashionTube lists channels, not single videos, and every channel is checked against a written standard: `docs/STANDARD.md` in this repository. In short, a channel gets in when it is the real channel of whoever runs it, at least half of its videos are about fashion or beauty, it has at least 10 videos, it uploaded in the last 24 months (or is worth keeping as an archive), and, for creators, it has at least 1,000 subscribers. It is then scored out of 100, and the score decides how prominently it is listed.
+
+        Three things are needed to judge a channel: the link, what it is, and why it belongs. The rest helps but is optional.
+  - type: input
+    id: link
+    attributes:
+      label: Channel link
+      description: The YouTube address of the channel, or its @handle.
+      placeholder: https://www.youtube.com/@example
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What is it?
+      description: Who runs the channel (a house, a magazine, a museum, a school, a critic, a tailor, a makeup artist …) and what its videos are about.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why does it belong?
+      description: One or two lines on why it can be trusted. What would someone who studies or works in fashion get from it?
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Who is behind it?
+      description: The standard gives the most points for this.
+      options:
+        - The official channel of a brand, magazine, institution, fashion week, museum, school or award
+        - Industry media, or someone who works in fashion (designer, model, photographer, stylist, tailor, editor, critic)
+        - A creator with a professional background or steady, well-regarded work
+        - Another creator
+        - Not sure
+  - type: dropdown
+    id: share
+    attributes:
+      label: How much of the channel is fashion or beauty?
+      options:
+        - Nearly all of it
+        - Most of it
+        - About half
+        - Not sure
+  - type: input
+    id: tier
+    attributes:
+      label: Tier, if you have one in mind
+      description: A letter from A to Z. The 26 tiers are in section 3 of the standard.
+      placeholder: "e.g. C (Craft, pattern making & design teaching)"
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: It is the real channel, not a reupload, clip or fan account.
+        - label: It is not on the list yet (search `channels/channels-v3.md`, or search for the channel on fashiontube.org).

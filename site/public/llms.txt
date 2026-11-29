@@ -1,0 +1,44 @@
+# FashionTube
+
+> A fashion video database for everyone who loves, studies or works in fashion, and the fashion expert built on it: more than 1.2 million videos from 3,874 YouTube channels chosen by a written standard (runway shows, reviews and criticism, interviews, documentaries, fashion history, craft and tutorials, beauty). Videos are labeled with their format and the names in them (houses, designers, people and their roles, seasons, events, items, materials, techniques, styles) and can be searched by meaning. New uploads are added every day. Free to watch, no login. Nothing is ranked by YouTube views or likes.
+
+AI agents can use it directly: an MCP server and a JSON API with the same 8 read-only tools, free, no key, no account. Cite videos with their FashionTube link (https://fashiontube.org/v/<id>; Shorts: https://fashiontube.org/shorts/<id>). FashionTube holds chosen channels, not all of YouTube: an empty result means it has nothing on the subject, not that nothing exists. Results carry no view or like counts. The tools are for looking things up; the terms do not allow using them to copy the database in bulk.
+
+## For AI agents
+
+- [MCP server](https://fashiontube.org/mcp): Streamable HTTP, stateless, no authentication; protocol 2026-07-28 and 2025-03-26 to 2025-11-25. Tools: search_videos, get_video, get_name, get_channel, list_channels, whats_new, learning_path, library_guide
+- [How to connect](https://fashiontube.org/agents): setup for Claude, Claude Code, ChatGPT, Cursor, Codex, VS Code, the Claude and OpenAI APIs and plain HTTP; what comes back; the limits in force
+- [JSON API (OpenAPI 3.1)](https://fashiontube.org/api/v1/openapi.json): every endpoint, parameter and field of the same tools over GET
+
+## JSON API
+
+Each line is one tool. All are GET under https://fashiontube.org/api/v1 and answer JSON.
+
+- search_videos: /search?q=margiela+tabi (also tier, format, channel, since, until, kind, limit)
+- get_video: /videos/<id>
+- get_name: /names/<name or slug>, e.g. /names/raf-simons (a house, designer, person, season such as FW24, item, technique, style)
+- get_channel: /channels/<@handle, channel id or name>
+- list_channels: /channels?tier=P or /channels?q=<words> (also band, limit)
+- whats_new: /new?days=7 (also one of tier, shelf, name; kind; limit)
+- learning_path: /path?topic=<what to learn>
+- library_guide: /guide (the 26 tiers, formats, shelves, link patterns and the limits in force)
+
+Limits on 2026-11-22: 30 tool calls a minute and 3,000 a day per IP address, 20,000 a day for everyone; days end at midnight New York time. Over a limit the answer is HTTP 429 with Retry-After. A list holds at most 20 videos or channels. "Not in the database" is 404, a bad argument is 400 with a message saying what to send.
+
+## Main pages
+
+- [Home](https://fashiontube.org/): shelves by what the video is (runway, interviews, craft, history and documentaries, beauty, red carpet) and the latest from featured channels
+- [Search](https://fashiontube.org/search?q=margiela+tabi): by keyword and by meaning, at /search?q=<words>
+- [Ask](https://fashiontube.org/ask): the fashion expert on the site; its answers cite the videos they draw on
+- [Browse the 26 tiers](https://fashiontube.org/browse): every channel sits in one tier (criticism, fashion history, craft and pattern, magazines, runway, luxury houses, museums and archives, schools, documentaries …)
+- [Runway](https://fashiontube.org/t/P): the runway tier; any tier is at /t/<letter>
+- [Names](https://fashiontube.org/e/chanel): one page per house, designer, person, season, event, item, technique or style, at /e/<slug>
+- [Guides](https://fashiontube.org/guides): ordered watch lists for a question (learning paths, season boards, syllabi)
+- [Shorts](https://fashiontube.org/shorts)
+- [Live](https://fashiontube.org/live): live and upcoming streams, recent replays
+
+## About
+
+- [About](https://fashiontube.org/about): how the channels are chosen, how videos play, what is free
+- [Privacy](https://fashiontube.org/privacy)
+- [Terms](https://fashiontube.org/terms)
