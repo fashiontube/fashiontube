@@ -91,6 +91,10 @@ export function parseNumbered(text: string, n: number): (string | null)[] {
   return out
 }
 
+/** Transcript tokens a question about a video reads (POST /api/ask-video; about 20 minutes of English speech): past it
+ *  the transcript is sampled (transcriptForPrompt). */
+export const ASK_VIDEO_CONTEXT_TOKENS = 6000
+
 /**
  * Transcript for a prompt: "[m:ss] text" per line, trimmed to ~budget tokens.
  * Over budget: the opening (headShare of the budget) plus evenly spaced blocks of consecutive lines
@@ -98,7 +102,7 @@ export function parseNumbered(text: string, n: number): (string | null)[] {
  */
 export function transcriptForPrompt(
   lines: Line[],
-  budget = 6000,
+  budget = ASK_VIDEO_CONTEXT_TOKENS,
   headShare = 0.4,
   block = 6,
 ): { text: string; tokens: number; sampled: boolean } {

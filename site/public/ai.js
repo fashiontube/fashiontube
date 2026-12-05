@@ -1,5 +1,8 @@
 // FashionTube AI client. Safe on any page: each part runs only if its hook exists.
-//   watch page  #ai-panel  -> summary (when the page has none) + "Ask about this video"
+//   watch page  [data-companion] -> the companion (src/ai/entry.ts): the video's ready questions and the field for one's
+//               own, answered in place (POST /api/ask-video streamed, timestamps seek the player; questions about the
+//               video's subject go to the agent); without it (AI_COMPANION "0", or "preview" without the cookie):
+//               #ai-panel  -> "Ask about this video"
 //               #sub-lang  -> subtitle translation (inside the strip root that carries data-video-id)
 //   /ask page   #ai-chat   -> the curator chat (POST /api/agent as an event stream; ?q= prefills and sends once):
 //               live steps, the answer as it is written, library cards, web source cards, follow-up chips
@@ -16,12 +19,11 @@
 
 import { uiLang } from './i18n.js'
 import { knownLimit, limitCard, LIMIT_EVENT, LIMIT_KEY, lt as limitText, nearlyNote, noteReply, usageKind } from './ai-limit.js'
+import { track as beaconTrack } from './beacon.js'
 
 const LANG = uiLang() // the UI language code: en, zh-Hant, zh (Simplified) … (sent as `lang` to the AI endpoints)
 const S = {
   en: {
-    summary: 'Summary',
-    ai_summary: 'AI summary',
     ask_label: 'Ask about this video',
     ask_ph: 'What fabric is that? When does the finale start?',
     ask_btn: 'Ask',
@@ -38,7 +40,6 @@ const S = {
     limit_global: 'FashionTube AI is at its daily limit. It resets at {time} ({rel}).',
     what_translate: 'translations',
     what_ask: 'questions',
-    what_summary: 'summaries',
     alt_translate: 'Translations other viewers already made still load, and YouTube’s own auto-translate is under ⚙ in the player.',
     alt_ask: 'The transcript below stays free to read and search.',
     alt_site: 'Search still works without limits.',
@@ -89,10 +90,10 @@ const S = {
     blk_list: "List",
     blk_facts: "Quick facts",
     blk_timeline: "Timeline",
+    ai_note: "Answered by AI from the library and the web. It can be wrong: check the videos and sources.",
+    ai_note_video: "Answered by AI from this video. It can be wrong: check it in the video.",
   },
   zh: {
-    summary: '摘要',
-    ai_summary: 'AI 摘要',
     ask_label: '问问这条视频',
     ask_ph: '比如：这是什么面料？压轴什么时候出场？',
     ask_btn: '提问',
@@ -109,7 +110,6 @@ const S = {
     limit_global: '今天 AI 用量已到上限，{time}（{rel}）恢复。',
     what_translate: '翻译',
     what_ask: '提问',
-    what_summary: '摘要',
     alt_translate: '别人已经翻过的字幕照常能看；播放器 ⚙ 里也有 YouTube 自带的自动翻译。',
     alt_ask: '下面的整篇字幕稿随时可看、可搜。',
     alt_site: '搜索不受限制，照常可用。',
@@ -160,10 +160,10 @@ const S = {
     blk_list: "清单",
     blk_facts: "速览",
     blk_timeline: "时间线",
+    ai_note: "由 AI 根据片库和网络内容回答，可能出错，请以视频和出处为准。",
+    ai_note_video: "由 AI 根据这条视频回答，可能出错，请以视频为准。",
   },
   'zh-Hant': {
-    summary: '摘要',
-    ai_summary: 'AI 摘要',
     ask_label: '問問這部影片',
     ask_ph: '例如：這是什麼布料？壓軸什麼時候出場？',
     ask_btn: '提問',
@@ -180,7 +180,6 @@ const S = {
     limit_global: '今天的 AI 用量已達上限，{time}（{rel}）恢復。',
     what_translate: '翻譯',
     what_ask: '提問',
-    what_summary: '摘要',
     alt_translate: '別人已翻譯過的字幕照常能看；播放器 ⚙ 裡也有 YouTube 內建的自動翻譯。',
     alt_ask: '下方的完整逐字稿隨時可以閱讀與搜尋。',
     alt_site: '搜尋不受限制，照常可用。',
@@ -231,10 +230,10 @@ const S = {
     blk_list: "清單",
     blk_facts: "重點速覽",
     blk_timeline: "時間軸",
+    ai_note: "由 AI 根據片庫與網路內容回答，可能有誤，請以影片和資料來源為準。",
+    ai_note_video: "由 AI 根據這部影片回答，可能有誤，請以影片內容為準。",
   },
   ja: {
-    summary: '要約',
-    ai_summary: 'AI要約',
     ask_label: 'この動画について質問',
     ask_ph: 'この素材は何？フィナーレはいつ？',
     ask_btn: '質問',
@@ -251,7 +250,6 @@ const S = {
     limit_global: 'FashionTube AIは本日の上限に達しました。{time}（{rel}）にリセットされます。',
     what_translate: '翻訳',
     what_ask: '質問',
-    what_summary: '要約',
     alt_translate: 'ほかの視聴者がすでに翻訳した字幕は引き続き表示されます。プレーヤーの⚙からYouTubeの自動翻訳も使えます。',
     alt_ask: '下の文字起こしは引き続き自由に読んだり検索したりできます。',
     alt_site: '検索は制限なく使えます。',
@@ -302,10 +300,10 @@ const S = {
     blk_list: "リスト",
     blk_facts: "要点",
     blk_timeline: "年表",
+    ai_note: "ライブラリとウェブをもとにAIが答えています。間違うこともあるので、動画と出典で確かめてください。",
+    ai_note_video: "この動画をもとにAIが答えています。間違うこともあるので、動画で確かめてください。",
   },
   ko: {
-    summary: '요약',
-    ai_summary: 'AI 요약',
     ask_label: '이 동영상에 대해 묻기',
     ask_ph: '이 원단은 뭐예요? 피날레는 언제 나와요?',
     ask_btn: '묻기',
@@ -322,7 +320,6 @@ const S = {
     limit_global: 'FashionTube AI가 오늘 한도에 도달했어요. {time}({rel})에 초기화돼요.',
     what_translate: '번역',
     what_ask: '질문',
-    what_summary: '요약',
     alt_translate: '다른 시청자가 이미 번역한 자막은 그대로 볼 수 있고, 플레이어의 ⚙에서 YouTube 자동 번역도 쓸 수 있어요.',
     alt_ask: '아래 스크립트는 계속 자유롭게 읽고 검색할 수 있어요.',
     alt_site: '검색은 제한 없이 쓸 수 있어요.',
@@ -373,10 +370,10 @@ const S = {
     blk_list: "목록",
     blk_facts: "핵심 정리",
     blk_timeline: "연표",
+    ai_note: "라이브러리와 웹을 바탕으로 AI가 답했어요. 틀릴 수 있으니 동영상과 출처를 확인해 주세요.",
+    ai_note_video: "이 동영상을 바탕으로 AI가 답했어요. 틀릴 수 있으니 동영상에서 확인해 주세요.",
   },
   es: {
-    summary: 'Resumen',
-    ai_summary: 'Resumen de IA',
     ask_label: 'Pregunta sobre este video',
     ask_ph: '¿Qué tela es esa? ¿Cuándo empieza el final del desfile?',
     ask_btn: 'Preguntar',
@@ -393,7 +390,6 @@ const S = {
     limit_global: 'La IA de FashionTube llegó a su límite diario. Se restablece a las {time} ({rel}).',
     what_translate: 'traducciones',
     what_ask: 'preguntas',
-    what_summary: 'resúmenes',
     alt_translate: 'Las traducciones que ya hicieron otros espectadores siguen disponibles, y la traducción automática de YouTube está en ⚙ dentro del reproductor.',
     alt_ask: 'La transcripción de abajo sigue disponible para leer y buscar.',
     alt_site: 'La búsqueda sigue funcionando sin límites.',
@@ -444,10 +440,10 @@ const S = {
     blk_list: "Lista",
     blk_facts: "Datos clave",
     blk_timeline: "Cronología",
+    ai_note: "Respuesta de IA basada en la biblioteca y la web. Puede equivocarse: revisa los videos y las fuentes.",
+    ai_note_video: "Respuesta de IA basada en este video. Puede equivocarse: compruébalo en el video.",
   },
   pt: {
-    summary: 'Resumo',
-    ai_summary: 'Resumo da IA',
     ask_label: 'Pergunte sobre este vídeo',
     ask_ph: 'Que tecido é esse? Quando começa o final do desfile?',
     ask_btn: 'Perguntar',
@@ -464,7 +460,6 @@ const S = {
     limit_global: 'A IA do FashionTube atingiu o limite diário. Ela volta às {time} ({rel}).',
     what_translate: 'traduções',
     what_ask: 'perguntas',
-    what_summary: 'resumos',
     alt_translate: 'As traduções que outros espectadores já fizeram continuam disponíveis, e a tradução automática do YouTube fica no ⚙ do player.',
     alt_ask: 'A transcrição abaixo continua livre para ler e pesquisar.',
     alt_site: 'A pesquisa continua funcionando sem limites.',
@@ -515,10 +510,10 @@ const S = {
     blk_list: "Lista",
     blk_facts: "Fatos rápidos",
     blk_timeline: "Linha do tempo",
+    ai_note: "Resposta da IA com base no acervo e na web. Ela pode errar: confira os vídeos e as fontes.",
+    ai_note_video: "Resposta da IA com base neste vídeo. Ela pode errar: confira no vídeo.",
   },
   de: {
-    summary: 'Zusammenfassung',
-    ai_summary: 'KI-Zusammenfassung',
     ask_label: 'Frag zu diesem Video',
     ask_ph: 'Welcher Stoff ist das? Wann beginnt das Finale?',
     ask_btn: 'Fragen',
@@ -535,7 +530,6 @@ const S = {
     limit_global: 'Die KI von FashionTube hat ihr Tageslimit erreicht. Es wird um {time} ({rel}) zurückgesetzt.',
     what_translate: 'Übersetzungen',
     what_ask: 'Fragen',
-    what_summary: 'Zusammenfassungen',
     alt_translate: 'Übersetzungen, die andere schon erstellt haben, laden weiterhin, und die automatische Übersetzung von YouTube findest du unter ⚙ im Player.',
     alt_ask: 'Das Transkript unten kannst du weiterhin frei lesen und durchsuchen.',
     alt_site: 'Die Suche funktioniert weiterhin ohne Limit.',
@@ -586,10 +580,10 @@ const S = {
     blk_list: "Liste",
     blk_facts: "Kurz und knapp",
     blk_timeline: "Zeitleiste",
+    ai_note: "Von einer KI beantwortet, aus der Mediathek und dem Web. KI kann sich irren: Prüf die Videos und Quellen.",
+    ai_note_video: "Von einer KI beantwortet, anhand dieses Videos. KI kann sich irren: Prüf es im Video nach.",
   },
   fr: {
-    summary: 'Résumé',
-    ai_summary: 'Résumé IA',
     ask_label: 'Une question sur cette vidéo',
     ask_ph: 'Quelle est cette matière ? Quand commence le final ?',
     ask_btn: 'Demander',
@@ -606,7 +600,6 @@ const S = {
     limit_global: 'L’IA de FashionTube a atteint sa limite quotidienne. Remise à zéro à {time} ({rel}).',
     what_translate: 'traductions',
     what_ask: 'questions',
-    what_summary: 'résumés',
     alt_translate: 'Les traductions déjà faites par d’autres spectateurs restent disponibles, et la traduction automatique de YouTube se trouve sous ⚙ dans le lecteur.',
     alt_ask: 'La transcription ci-dessous reste libre à lire et à parcourir.',
     alt_site: 'La recherche reste disponible sans limite.',
@@ -657,10 +650,10 @@ const S = {
     blk_list: "Liste",
     blk_facts: "L’essentiel",
     blk_timeline: "Chronologie",
+    ai_note: "Réponse rédigée par une IA à partir du catalogue et du web. Elle peut se tromper : vérifiez les vidéos et les sources.",
+    ai_note_video: "Réponse rédigée par une IA à partir de cette vidéo. Elle peut se tromper : vérifiez dans la vidéo.",
   },
   it: {
-    summary: 'Riassunto',
-    ai_summary: 'Riassunto IA',
     ask_label: 'Fai una domanda su questo video',
     ask_ph: 'Che tessuto è? Quando inizia il finale?',
     ask_btn: 'Chiedi',
@@ -677,7 +670,6 @@ const S = {
     limit_global: 'L’IA di FashionTube ha raggiunto il limite giornaliero. Si azzera alle {time} ({rel}).',
     what_translate: 'le traduzioni',
     what_ask: 'le domande',
-    what_summary: 'i riassunti',
     alt_translate: 'Le traduzioni già fatte da altri spettatori si caricano comunque, e la traduzione automatica di YouTube è sotto ⚙ nel player.',
     alt_ask: 'La trascrizione qui sotto resta libera da leggere e cercare.',
     alt_site: 'La ricerca funziona comunque senza limiti.',
@@ -728,10 +720,10 @@ const S = {
     blk_list: "Elenco",
     blk_facts: "In breve",
     blk_timeline: "Cronologia",
+    ai_note: "Risposta scritta dall’IA a partire dal catalogo e dal web. Può sbagliare: controlla i video e le fonti.",
+    ai_note_video: "Risposta scritta dall’IA a partire da questo video. Può sbagliare: verifica nel video.",
   },
   ar: {
-    summary: 'ملخص',
-    ai_summary: 'ملخص بالذكاء الاصطناعي',
     ask_label: 'اسأل عن هذا الفيديو',
     ask_ph: 'ما هذا القماش؟ متى يبدأ ختام العرض؟',
     ask_btn: 'اسأل',
@@ -748,7 +740,6 @@ const S = {
     limit_global: 'بلغ الذكاء الاصطناعي في FashionTube حدّه اليومي. يُعاد الضبط الساعة {time} ({rel}).',
     what_translate: 'الترجمات',
     what_ask: 'الأسئلة',
-    what_summary: 'الملخصات',
     alt_translate: 'تظل الترجمات التي أعدّها مشاهدون آخرون متاحة، والترجمة التلقائية من YouTube موجودة تحت ⚙ في المشغّل.',
     alt_ask: 'يظل النص أدناه متاحًا للقراءة والبحث.',
     alt_site: 'البحث متاح دون حدود.',
@@ -799,6 +790,8 @@ const S = {
     blk_list: "قائمة",
     blk_facts: "حقائق سريعة",
     blk_timeline: "الخط الزمني",
+    ai_note: "هذه إجابة من الذكاء الاصطناعي، مأخوذة من المكتبة والويب. وقد تكون خاطئة، فتحقّق من الفيديوهات والمصادر.",
+    ai_note_video: "هذه إجابة من الذكاء الاصطناعي، مأخوذة من هذا الفيديو. وقد تكون خاطئة، فتحقّق منها في الفيديو.",
   },
 }
 const tr = (k, vars) => {
@@ -830,7 +823,7 @@ function ensureCss() {
       })
   if (!have) {
     l.rel = 'stylesheet'
-    l.href = '/ai.css?v=15'
+    l.href = '/ai.css?v=16'
     l.dataset.aiCss = ''
     document.head.append(l)
   }
@@ -944,7 +937,7 @@ function retryNote(onRetry) {
   return p
 }
 
-/** Soft message for an error response; `what` = translate | ask | summary, `alt` = where else to go. */
+/** Soft message for an error response; `what` = translate | ask, `alt` = where else to go. */
 function errorText(res, what, alt) {
   const d = res.data || {}
   if (res.status === 429 && d.error === 'limit') {
@@ -952,6 +945,9 @@ function errorText(res, what, alt) {
     let main = d.scope === 'ip' ? tr('limit_ip', { what: tr(`what_${what}`), ...w }) : tr('limit_global', w)
     return alt ? `${main} ${tr(alt)}` : main
   }
+  // over the per-visitor limit of requests a minute (lib/rate.ts, error "rate_limited"), not the day's: the server's
+  // own line in the reader's language ("Too many tries. Try again in 1 minute."); no card, nothing kept
+  if (res.status === 429) return typeof d.message === 'string' && d.message ? d.message : tr('error')
   if (res.status === 403 && /^turnstile_/.test(d.error || '')) return tr('turnstile')
   if (res.status === 502 || res.status === 503) return tr('unavailable')
   return tr('error')
@@ -1008,7 +1004,16 @@ function watchLimit(bucket, input, host) {
 // ---------------------------------------------------------------- seeking
 
 function seek(ms, lineIdx) {
-  if (typeof window.ftSeek === 'function') return window.ftSeek(ms)
+  if (typeof window.ftSeek === 'function') {
+    window.ftSeek(ms)
+    // the player has scrolled away (it is pinned only on phones held upright): it comes back into view, so the moment
+    // asked for is seen
+    const box = document.querySelector('.player')
+    const r = box?.getBoundingClientRect()
+    const top = document.getElementById('appbar')?.getBoundingClientRect().bottom ?? 0
+    if (r && r.height && Math.min(r.bottom, innerHeight) - Math.max(r.top, Math.max(0, top)) < r.height / 2) box.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' })
+    return
+  }
   const btn = lineIdx != null ? document.querySelector(`#transcript-list [data-i="${lineIdx}"]`) : null
   if (btn) {
     btn.click() // watch.js seeks the player on transcript clicks
@@ -1034,6 +1039,7 @@ function richText(text, re, mark) {
   const frag = document.createDocumentFragment()
   for (const para of text.split(/\n{2,}/)) {
     const p = el('p', 'ai-answer__p')
+    p.dir = 'auto' // the answer's own direction (an English answer in an Arabic page, or the reverse)
     para.split('\n').forEach((line, li) => {
       if (li) p.append(document.createElement('br'))
       let last = 0
@@ -1055,7 +1061,9 @@ function citeButton(label, ms, i, extra) {
   b.addEventListener('click', () => seek(ms, i))
   if (extra) {
     b.classList.add('ai-cite--chip')
-    b.append(el('span', 'ai-cite__text', extra))
+    const x = el('span', 'ai-cite__text', extra)
+    x.dir = 'auto' // the transcript line's own direction
+    b.append(x)
   }
   return b
 }
@@ -1074,24 +1082,8 @@ function initPanel(panel, videoId) {
   panel.hidden = false
   panel.replaceChildren()
 
-  // summary, only when the page shows none and allows it (the watch page sets data-auto-summary="off": no AI
-  // summary on page load; on-demand summaries come later)
-  const pageSummary = document.querySelector('.summary__text, [data-summary-text]')?.textContent?.trim()
-  if (!pageSummary && panel.dataset.hasSummary !== '1' && panel.dataset.autoSummary !== 'off') {
-    const box = el('section', 'ai-summary')
-    box.hidden = true
-    panel.append(box)
-    api('GET', `/api/summary/${videoId}?lang=${encodeURIComponent(LANG)}`, null, panel).then((res) => {
-      if (!res.ok || !res.data.summary) return // nice-to-have: stay quiet on errors and limits
-      const head = el('div', 'ai-summary__head')
-      head.append(el('h2', 'ai-summary__title', tr('summary')))
-      if (res.data.source !== 'label') head.append(el('span', 'ai-badge', tr('ai_summary')))
-      box.append(head, el('p', 'ai-summary__text', res.data.summary))
-      box.hidden = false
-    })
-  }
-
-  // ask about this video
+  // ask about this video (the AI summary that could go above it is gone with GET /api/summary, 2026-12-05: the only
+  // page with this panel never asked for one, data-auto-summary="off")
   const form = el('form', 'ai-ask')
   const id = 'ai-ask-input'
   const label = el('label', 'ai-ask__label', tr('ask_label'))
@@ -1132,27 +1124,259 @@ function initPanel(panel, videoId) {
       return
     }
     noteReply(res.status, res.data, 'ask_video')
-    const d = res.data
-    const cites = Array.isArray(d.cites) ? d.cites : []
-    const answer = el('div', 'ai-answer')
-    if (d.grounded === 'metadata') answer.append(el('p', 'ai-note', tr('no_transcript')))
-    else if (d.sampled) answer.append(el('p', 'ai-note', tr('sampled')))
-    answer.append(
-      richText(String(d.answer || ''), TS_RE, (m) => {
-        if (d.grounded !== 'transcript') return null
-        const c = cites.find((x) => x.ref === m[1])
-        return c ? citeButton(m[1], c.t_ms, c.i) : citeButton(m[1], parseTs(m[1]))
-      }),
-    )
-    if (cites.length) {
-      const list = el('div', 'ai-cites')
-      list.setAttribute('aria-label', tr('moments'))
-      for (const c of cites) list.append(citeButton(c.label, c.t_ms, c.i, c.text))
-      answer.append(list)
+    out.append(videoAnswer(res.data))
+  })
+}
+
+/** One answer of POST /api/ask-video: its timestamps as buttons that seek the player, the moments it cites, the near-limit
+ *  notice, and once it is whole the line that says AI wrote it from this video (EU AI Act Art. 50(1); the companion and
+ *  "Ask about this video"). streaming = the text so far (a timestamp is a button as soon as it is written; the cited
+ *  moments come last). */
+function videoAnswer(d, streaming = false) {
+  const cites = Array.isArray(d.cites) ? d.cites : []
+  const answer = el('div', 'ai-answer')
+  if (d.grounded === 'metadata') answer.append(el('p', 'ai-note', tr('no_transcript')))
+  else if (d.sampled) answer.append(el('p', 'ai-note', tr('sampled')))
+  answer.append(
+    richText(String(d.answer || ''), TS_RE, (m) => {
+      if (!streaming && d.grounded !== 'transcript') return null
+      const c = cites.find((x) => x.ref === m[1])
+      return c ? citeButton(m[1], c.t_ms, c.i) : citeButton(m[1], parseTs(m[1]))
+    }),
+  )
+  if (cites.length) {
+    const list = el('div', 'ai-cites')
+    list.setAttribute('aria-label', tr('moments'))
+    for (const c of cites) list.append(citeButton(c.label, c.t_ms, c.i, c.text))
+    answer.append(list)
+  }
+  const left = usageText(d.usage, true)
+  if (left) answer.append(nearlyNote(left))
+  if (!streaming) answer.append(el('p', 'ai-note ai-label', tr('ai_note_video')))
+  return answer
+}
+
+// ---------------------------------------------------------------- the watch page's companion (src/ai/entry.ts)
+// The strip [data-companion] is in the page twice (views/pages.tsx: under the title block, and at the top of the side
+// column from 1180 px); the layout shows one, and the answer panel goes into that one (again when the layout changes,
+// a folding phone opened or closed). A ready question: "video" ones POST /api/ask-video {ready: true} streamed (its
+// answer is kept and free once checked, router.ts), "expert" ones the agent (mount below, compact; a kept answer is
+// free, so a known limit does not stop the request). One's own question: POST /api/ask-video as the old box did. The
+// video keeps playing: nothing navigates, and a timestamp seeks the player (window.ftSeek). The Ask button (app.js)
+// hides while the panel is open (event ft:companion) and calls the strip into view on this page (ft:companion-call).
+// Counted (anonymous daily totals, beacon.js; only where the page's video is known not to be made for kids): shown
+// once it is in view, a ready question tapped, a question of one's own sent.
+
+const CLOSE_PATH = 'M4 4l8 8M12 4l-8 8'
+
+function initCompanion(slots, videoId, data) {
+  const counts = data.track === true // Made For Kids (and unknown): nothing is counted on this page
+  const count = (k) => counts && beaconTrack({ t: 'a', k })
+  const chips = slots.flatMap((s) => [...s.querySelectorAll('[data-q]')])
+  const shown = () => slots.find((s) => s.getClientRects().length > 0) || slots[0]
+  const panel = el('div', 'companion__panel')
+  panel.hidden = true
+  const head = el('div', 'companion__head')
+  const asked = el('p', 'companion__asked')
+  asked.dir = 'auto'
+  const x = el('button', 'icon-btn companion__close')
+  x.type = 'button'
+  x.setAttribute('aria-label', slots[0].dataset.close || 'Close')
+  x.append(icon([CLOSE_PATH], 'companion__x'))
+  head.append(asked, x)
+  const out = el('div', 'ai-out companion__out')
+  out.setAttribute('aria-live', 'polite')
+  panel.append(head, out)
+  const place = () => {
+    const s = shown()
+    const form = s.querySelector('[data-companion-form]')
+    if (panel.parentElement !== s) form ? form.before(panel) : s.append(panel)
+  }
+  place()
+  // the layout changed (a window resized past 1180 px, a folding phone opened): the panel moves to the strip on screen
+  matchMedia('(min-width: 1180px)').addEventListener?.('change', place)
+
+  let run = null // the answer being written: aborted when another question is asked or the panel closes
+  let openQ = ''
+  const tell = (open) => document.dispatchEvent(new CustomEvent('ft:companion', { detail: { open } }))
+  // the ring around the Ask button flows while an answer is written (app.js / ask-ring.js): start, then done or end
+  let writing = false
+  const answerState = (state) => {
+    if (state === 'start' ? writing : !writing) return
+    writing = state === 'start'
+    document.dispatchEvent(new CustomEvent('ft:ai-answer', { detail: { from: 'companion', state } }))
+  }
+  const mark = (q) => {
+    for (const b of chips) {
+      const on = !!q && b.dataset.q === q
+      b.classList.toggle('is-active', on)
+      b.setAttribute('aria-expanded', String(on))
     }
-    const left = usageText(d.usage, true)
-    if (left) answer.append(nearlyNote(left))
-    out.append(answer)
+  }
+  const openPanel = (q) => {
+    place()
+    openQ = q
+    asked.textContent = q
+    panel.hidden = false
+    mark(q)
+    tell(true)
+  }
+  const shut = () => {
+    run?.abort()
+    run = null
+    answerState('end')
+    openQ = ''
+    panel.hidden = true
+    out.replaceChildren()
+    mark('')
+    tell(false)
+  }
+  x.addEventListener('click', shut)
+  // the card's extra line: the transcript (when the page has one) stays free to read and search
+  const cardFor = (lim, question) => limitView(lim, question, { extra: document.querySelector('#transcript:not([hidden])') ? tr('alt_ask') : '' })
+
+  /** A question about what the video says (POST /api/ask-video, streamed). ready = one of the strip's own questions. */
+  async function askVideo(question, ready) {
+    run?.abort()
+    const ctrl = new AbortController()
+    run = ctrl
+    await ensureCss()
+    if (ctrl.signal.aborted) return
+    const known = ready ? null : knownLimit('ask_video')
+    if (known) {
+      answerState('end')
+      return out.replaceChildren(cardFor(known, question)) // no round trip: the server would say the same
+    }
+    answerState('start')
+    const ok = await askVideoRun(question, ready, ctrl)
+    if (!ctrl.signal.aborted) answerState(ok ? 'done' : 'end')
+  }
+  /** The request and the answer of askVideo; true when an answer was drawn. */
+  async function askVideoRun(question, ready, ctrl) {
+    out.replaceChildren(el('p', 'ai-note', tr('thinking')))
+    let res = null
+    try {
+      res = await postStream('/api/ask-video', { video_id: videoId, question, lang: LANG, stream: true, ...(ready ? { ready: true } : {}) }, panel, ctrl.signal)
+    } catch {
+      res = null
+    }
+    if (ctrl.signal.aborted) return
+    const ct = res?.headers.get('content-type') || ''
+    if (res?.ok && res.body && /event-stream/.test(ct)) {
+      let text = ''
+      const got = {}
+      let raf = 0
+      const paint = () => {
+        raf = 0
+        if (!ctrl.signal.aborted && text) out.replaceChildren(videoAnswer({ answer: text }, true))
+      }
+      await readEvents(res, (ev) => {
+        if (ctrl.signal.aborted) return
+        if (ev.t === 'delta') {
+          text += ev.text || ''
+          if (!raf) raf = requestAnimationFrame(paint)
+        } else if (ev.t === 'done') got.final = ev
+        else if (ev.t === 'error') got.error = ev
+      }).catch(() => undefined)
+      if (ctrl.signal.aborted) return
+      if (raf) cancelAnimationFrame(raf)
+      if (got.final) {
+        noteReply(200, got.final, 'ask_video')
+        out.replaceChildren(videoAnswer(got.final))
+        return true
+      }
+      return out.replaceChildren(el('p', 'ai-note ai-note--soft', got.error ? errorText({ status: 502, data: {} }, 'ask', 'alt_ask') : tr('stopped')))
+    }
+    const d = res ? await res.json().catch(() => ({})) : {}
+    if (res?.ok) {
+      noteReply(200, d, 'ask_video')
+      out.replaceChildren(videoAnswer(d))
+      return true
+    }
+    const r = { ok: false, status: res?.status || 0, data: d }
+    const lim = limitOf(r, 'ask_video')
+    if (lim) return out.replaceChildren(cardFor(lim, question))
+    if (checkFailed(r.status, d)) return out.replaceChildren(retryNote(() => askVideo(question, ready)))
+    out.replaceChildren(el('p', 'ai-note ai-note--soft', errorText(r, 'ask', 'alt_ask')))
+  }
+  /** A question about the video's subject: the agent's answer, compact; its follow-ups are answered here too. */
+  function askExpert(question) {
+    run?.abort()
+    out.replaceChildren()
+    let mine = null // (mount may report its first state before it returns)
+    mine = run = mount(out, {
+      question,
+      compact: true,
+      tryCached: true,
+      limitSearch: true,
+      textSources: true,
+      onAsk: (q) => {
+        openPanel(q)
+        askExpert(q)
+      },
+      onState: (st) => {
+        if (mine && run !== mine) return // a later question took over (or the panel closed)
+        if (st === 'start') answerState('start')
+        else if (st === 'done') answerState('done')
+        else if (st !== 'text') answerState('end')
+      },
+    })
+  }
+  /** Ask one of the strip's questions (a chip tapped, or the ring's label: that one counts its own tap). */
+  function askReady(q, route) {
+    openPanel(q)
+    if (route === 'video') askVideo(q, true)
+    else askExpert(q)
+  }
+
+  for (const b of chips) {
+    // the answer's styles start loading when a pointer or a finger reaches a question
+    for (const ev of ['pointerenter', 'touchstart', 'focus']) b.addEventListener(ev, () => ensureCss(), { once: true, passive: true })
+    b.addEventListener('click', () => {
+      const q = b.dataset.q
+      if (openQ === q) return shut()
+      count('cq')
+      askReady(q, b.dataset.route)
+    })
+  }
+  for (const s of slots) {
+    const form = s.querySelector('[data-companion-form]')
+    const input = form?.querySelector('input')
+    if (!form || !input) continue
+    watchLimit('ask_video', input, form)
+    input.addEventListener('focus', () => ensureCss(), { once: true })
+    form.addEventListener('submit', (e) => {
+      e.preventDefault()
+      const q = input.value.trim().slice(0, 500)
+      if (!q) return
+      count('co')
+      input.value = ''
+      input.blur() // the phone's keyboard goes: the answer is what the visitor looks at now
+      openPanel(q)
+      askVideo(q, false)
+    })
+  }
+  // shown: once, when the strip on screen first comes into view
+  if (counts && 'IntersectionObserver' in window) {
+    const io = new IntersectionObserver((entries) => {
+      if (!entries.some((en) => en.isIntersecting)) return
+      io.disconnect()
+      count('cs')
+    })
+    for (const s of slots) io.observe(s)
+  }
+  // the Ask button on this page: the strip comes into view with its first question ready to take. The ring's label
+  // (detail.q, one of the strip's own questions) asks its question here too, answered in place.
+  document.addEventListener('ft:companion-call', (e) => {
+    const s = shown()
+    s.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' })
+    s.classList.remove('is-called')
+    void s.offsetWidth
+    s.classList.add('is-called')
+    setTimeout(() => s.classList.remove('is-called'), 1600)
+    const q = typeof e.detail?.q === 'string' ? e.detail.q : ''
+    if (q && openQ !== q) return askReady(q, chips.find((b) => b.dataset.q === q)?.dataset.route || 'expert')
+    ;(s.querySelector('[data-q]') || s.querySelector('input'))?.focus({ preventScroll: true })
   })
 }
 
@@ -1185,8 +1409,9 @@ function initTranslate(sel, videoId, data) {
       announce({ lang: res.data.lang || lang, lines: res.data.lines, source: res.data.source, partial: !!res.data.partial })
     } else if (res.status === 404 && res.data.error === 'no_subtitles') setState('none', tr('no_subs'))
     else {
-      limitOf(res, 'translate') // the quiet line stays; a site-wide budget is remembered for the ask boxes
-      setState(res.status === 429 ? 'limit' : 'error', errorText(res, 'translate', 'alt_translate'))
+      const lim = limitOf(res, 'translate') // the quiet line stays; a site-wide budget is remembered for the ask boxes
+      // a limit only when the day's is used up (429 "limit"); the minute's (429 "rate_limited") is an error that passes
+      setState(lim ? 'limit' : 'error', errorText(res, 'translate', 'alt_translate'))
     }
   }
 
@@ -1227,7 +1452,9 @@ function initTranslate(sel, videoId, data) {
 
 const CHAT_KEY = 'ft:chat:v1'
 const CHAT_MAX = 24
-const SENT_MAX = 9 // messages sent per turn (the server keeps the last 8 + the question)
+let sentMax = 9 // messages sent per turn (the server keeps the last 8 + the question)
+/** Messages kept in the tab: at least what the next turn sends, and the question before it. */
+const chatKeep = () => Math.max(CHAT_MAX, sentMax + 1)
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 let msgSeq = 0
 
@@ -1237,7 +1464,7 @@ let msgSeq = 0
 function loadChat() {
   try {
     const v = JSON.parse(sessionStorage.getItem(CHAT_KEY) || '[]')
-    const list = Array.isArray(v) ? v.filter((m) => m && typeof m.content === 'string' && ['user', 'assistant', 'error'].includes(m.role)).slice(-CHAT_MAX) : []
+    const list = Array.isArray(v) ? v.filter((m) => m && typeof m.content === 'string' && ['user', 'assistant', 'error'].includes(m.role)).slice(-chatKeep()) : []
     const out = []
     list.forEach((m, i) => {
       out.push(m)
@@ -1254,7 +1481,7 @@ function loadChat() {
 }
 function saveChat(convo) {
   try {
-    sessionStorage.setItem(CHAT_KEY, JSON.stringify(convo.slice(-CHAT_MAX)))
+    sessionStorage.setItem(CHAT_KEY, JSON.stringify(convo.slice(-chatKeep())))
   } catch {
     /* storage blocked or full: the chat still works for this page view */
   }
@@ -1503,7 +1730,7 @@ function shortCard(v) {
 }
 
 /** One web source card: lead image (hotlinked, no referrer; dropped if it fails), letter, favicon, publisher, date, title. */
-function sourceCard(s, mid, pendingImage) {
+function sourceCard(s, mid, pendingImage, textOnly = false) {
   const li = el('li', 'ai-src')
   if (s.letter) li.id = `src-${mid}-${s.letter}`
   const a = el('a', 'ai-src__link')
@@ -1522,13 +1749,14 @@ function sourceCard(s, mid, pendingImage) {
     img.src = url
     media.append(img)
   }
-  if (s.image) setImage(s.image)
+  if (textOnly) li.classList.add('is-text')
+  else if (s.image) setImage(s.image)
   else if (pendingImage) media.classList.add('ai-skel')
   else li.classList.add('is-text')
   const text = el('span', 'ai-src__text')
   const meta = el('span', 'ai-src__meta')
   if (s.letter) meta.append(el('span', 'ai-src__letter', s.letter))
-  if (httpsUrl(s.icon)) {
+  if (httpsUrl(s.icon) && !textOnly) {
     const ic = el('img', 'ai-src__icon')
     Object.assign(ic, { src: s.icon, alt: '', width: 16, height: 16, loading: 'lazy', decoding: 'async', referrerPolicy: 'no-referrer' })
     ic.addEventListener('error', () => ic.remove(), { once: true })
@@ -1550,6 +1778,7 @@ function sourceCard(s, mid, pendingImage) {
   a.append(text)
   li.append(a)
   li._setImage = (url) => {
+    if (textOnly) return
     if (!media.isConnected && !li.classList.contains('is-text')) return
     if (!media.isConnected) {
       li.classList.remove('is-text')
@@ -1708,7 +1937,10 @@ function section(cls, title) {
 
 /**
  * The result view for one answer. live = true while the stream runs (placeholders); paint(m) draws a finished message.
- * o.compact = denser, rails capped at one row (the search page's panel). Returns the node plus the methods the stream calls.
+ * o.compact = denser, rails capped at one row (the search page's panel). o.textSources = web sources without their
+ * pictures (a page whose CSP allows no images from other sites). o.aiNote = a quiet last line once the answer is whole,
+ * saying AI wrote it (EU AI Act Art. 50(1); every answer outside /ask, which says it once under its composer). Returns
+ * the node plus the methods the stream calls.
  */
 function resultView(onAsk, live, o = {}) {
   const mid = `m${++msgSeq}`
@@ -1771,6 +2003,11 @@ function resultView(onAsk, live, o = {}) {
   const foot = el('p', 'ai-note ai-nearly ai-res__foot')
   foot.hidden = true
   root.append(steps, head, body, more, blocks, ents, lib, shorts, web, next, foot)
+  const label = o.aiNote ? el('p', 'ai-note ai-res__foot ai-label', tr('ai_note')) : null
+  if (label) {
+    label.hidden = true
+    root.append(label)
+  }
 
   const st = { headline: '', body: '', videos: [], cited: false, cands: [], lib: { hits: [], misses: [] }, web: [], images: {}, stepList: [], writing: false, blocks: [], blocksPending: false, shorts: [], ents: [], play: null, kind: 'answer' }
   if (live) {
@@ -1933,7 +2170,7 @@ function resultView(onAsk, live, o = {}) {
       return
     }
     web.hidden = false
-    srcs.replaceChildren(...st.web.filter((s) => httpUrl(s.url)).map((s, i) => sourceCard({ ...s, image: s.image || st.images[s.url] }, mid, !st.final && i < 4)))
+    srcs.replaceChildren(...st.web.filter((s) => httpUrl(s.url)).map((s, i) => sourceCard({ ...s, image: s.image || st.images[s.url] }, mid, !st.final && i < 4 && !o.textSources, !!o.textSources)))
   }
 
   const paintNext = (list) => {
@@ -2068,6 +2305,7 @@ function resultView(onAsk, live, o = {}) {
       foot.hidden = !m.note
       // the notice near the end of the day's answers, with its small ring (ai-limit.js nearlyNote)
       foot.replaceChildren(...(m.note ? nearlyNote(m.note).childNodes : []))
+      if (label) label.hidden = false
     },
     /** `onRetry`: the browser check failed; the line offers to run it again instead of only saying so. */
     fail(text, onRetry) {
@@ -2115,12 +2353,12 @@ function chatMessage(m, onAsk, last = false) {
   return li
 }
 
-/** POST /api/agent as a stream (Turnstile handled like api()). Returns the fetch Response. */
-async function postAgent(body, host, signal) {
+/** POST a streamed AI endpoint (/api/agent, /api/ask-video; Turnstile handled like api()). Returns the fetch Response. */
+async function postStream(url, body, host, signal) {
   const send = async () => {
     const headers = { 'content-type': 'application/json', accept: 'text/event-stream' }
     if (siteKey) headers['cf-turnstile-response'] = await turnstileToken(host).catch(() => '')
-    return fetch('/api/agent', { method: 'POST', headers, body: JSON.stringify(body), signal })
+    return fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal })
   }
   let r = await send()
   if (r.status === 403 && !siteKey) {
@@ -2132,6 +2370,7 @@ async function postAgent(body, host, signal) {
   }
   return r
 }
+const postAgent = (body, host, signal) => postStream('/api/agent', body, host, signal)
 
 /** Read the event stream: each line one JSON event (":" padding ignored). Calls on(ev); resolves when the stream ends. */
 async function readEvents(r, on) {
@@ -2291,7 +2530,7 @@ function initChat(root) {
     const profile = await tasteProfile()
     const messages = convo
       .filter((m) => (m.role === 'user' && !m.failed) || m.role === 'assistant')
-      .slice(-SENT_MAX)
+      .slice(-sentMax)
       .map(({ role, content }) => ({ role, content }))
     let msg = null
     let res = null
@@ -2389,11 +2628,15 @@ function initChat(root) {
 // ---------------------------------------------------------------- one answer anywhere (the search page)
 
 /**
- * window.FTAnswer.mount(container, {question, lang?, compact?, onState?}) -> {abort()}: one streamed answer rendered into
- * `container` (no composer, no history, no sessionStorage). Turnstile is handled as in the chat (the widget lives in the
+ * window.FTAnswer.mount(container, {question, lang?, compact?, onState?, …}) -> {abort()}: one streamed answer rendered
+ * into `container` (no composer, no sessionStorage). Turnstile is handled as in the chat (the widget lives in the
  * container). onState('start' | 'text' | 'done' | 'limit' | 'error'): the host collapses its panel on error; on limit the
- * container holds the limit card (ai-limit.js; without "See all results": the host is the search page).
- * compact = denser spacing, rails capped at one row. Follow-up chips open /ask?q=… .
+ * container holds the limit card (ai-limit.js; without "See all results" unless limitSearch: the search page has them).
+ * compact = denser spacing, rails capped at one row. Follow-up chips open /ask?q=… unless onAsk(q) takes them.
+ * For the watch page's companion and the Ask sheet (src/ai/entry.ts): history = the conversation so far ([{role,
+ * content}], a follow-up in the sheet; the server keeps the last 8), onDone(msg) = the finished answer as the chat
+ * stores it (FTAnswer.toChat), tryCached = ask the server even while the browser knows the free answers are used up (a
+ * ready question's answer is usually kept, and a kept answer is free), textSources = web sources without pictures.
  */
 function mount(container, opts = {}) {
   // the answer goes on the page once its stylesheet is there (what the container holds stays until then): it never
@@ -2403,6 +2646,13 @@ function mount(container, opts = {}) {
   const lang = typeof opts.lang === 'string' && opts.lang ? opts.lang : LANG
   const onState = typeof opts.onState === 'function' ? opts.onState : () => {}
   const ctrl = new AbortController()
+  const done = (msg) => {
+    try {
+      opts.onDone?.(msg)
+    } catch {
+      /* the host's callback failed: the answer stays */
+    }
+  }
   let again = null // the answer asked again after a failed browser check
   let state = ''
   const set = (s) => {
@@ -2414,18 +2664,25 @@ function mount(container, opts = {}) {
       /* the host's callback failed: the answer goes on */
     }
   }
-  const goAsk = (q) => {
-    location.href = `/ask?q=${encodeURIComponent(q)}`
-  }
-  const view = resultView(goAsk, true, { compact: !!opts.compact })
+  const goAsk =
+    typeof opts.onAsk === 'function'
+      ? opts.onAsk
+      : (q) => {
+          location.href = `/ask?q=${encodeURIComponent(q)}`
+        }
+  const history = (Array.isArray(opts.history) ? opts.history : [])
+    .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content)
+    .slice(-(sentMax - 1))
+    .map(({ role, content }) => ({ role, content }))
+  const view = resultView(goAsk, true, { compact: !!opts.compact, textSources: !!opts.textSources, aiNote: true })
   const wrap = el('div', 'ai-mount')
   // the free answers are used up: the card in place of the answer. Not "See all results" nor the videos: this is the
   // search page, they are right here.
   const showLimit = (lim) => {
-    wrap.replaceChildren(limitView(lim, question, { search: false }))
+    wrap.replaceChildren(limitView(lim, question, { search: !!opts.limitSearch }))
     set('limit')
   }
-  const known = question ? knownLimit('agent') : null
+  const known = question && !opts.tryCached ? knownLimit('agent') : null
   if (!known) wrap.append(view.root)
   // on the page at once but hidden (what the container held stays in view), so a Turnstile widget always has a place
   // in the document; shown in place of the rest once the styles are there
@@ -2446,7 +2703,7 @@ function mount(container, opts = {}) {
     let res = null
     try {
       // the Turnstile widget (when the server asks for one) goes inside the answer, which is put on the page with its styles
-      res = await postAgent({ messages: [{ role: 'user', content: question }], lang, stream: true }, wrap, ctrl.signal)
+      res = await postAgent({ messages: [...history, { role: 'user', content: question }], lang, stream: true }, wrap, ctrl.signal)
     } catch {
       res = null
     }
@@ -2461,8 +2718,10 @@ function mount(container, opts = {}) {
       }).catch(() => undefined)
       if (ctrl.signal.aborted) return
       if (got.final) {
-        view.paint(assistantMsg(got.final))
+        const msg = assistantMsg(got.final)
+        view.paint(msg)
         noteReply(200, got.final, 'agent')
+        done(msg)
         set('done')
       } else {
         view.fail(got.error ? errorText({ status: 502, data: {} }, 'ask', 'alt_site') : tr('stopped'))
@@ -2470,8 +2729,10 @@ function mount(container, opts = {}) {
       }
     } else if (res?.ok) {
       const d = await res.json().catch(() => ({}))
-      view.paint(assistantMsg(d))
+      const msg = assistantMsg(d)
+      view.paint(msg)
       noteReply(200, d, 'agent')
+      done(msg)
       set('done')
     } else {
       const data = res ? await res.json().catch(() => ({})) : {}
@@ -2486,7 +2747,8 @@ function mount(container, opts = {}) {
         return set('check')
       }
       view.fail(errorText({ ok: false, status: res?.status || 0, data }, 'ask', 'alt_site'))
-      set(res?.status === 429 ? 'limit' : 'error')
+      // the day's limit returned above with its card; any other 429 (too many a minute) is an error, not a limit
+      set('error')
     }
   })()
   return {
@@ -2496,21 +2758,31 @@ function mount(container, opts = {}) {
     },
   }
 }
+/** FTAnswer.toChat(convo): the conversation of the Ask sheet becomes the /ask page's (sessionStorage, this tab), so
+ *  "Open the full conversation" goes on from where it is. convo = [{role: 'user', content}, assistant messages as
+ *  onDone gives them]. */
+function toChat(convo) {
+  saveChat((Array.isArray(convo) ? convo : []).filter((m) => m && ['user', 'assistant'].includes(m.role) && typeof m.content === 'string'))
+}
 /** FTAnswer.css(): start loading the answer styles (the search page calls it when a chip is about to be used). */
-window.FTAnswer = { mount, css: ensureCss }
+window.FTAnswer = { mount, css: ensureCss, toChat }
 
 // ---------------------------------------------------------------- boot
 
 const panel = document.getElementById('ai-panel')
 const sel = document.getElementById('sub-lang')
 const chatRoot = document.getElementById('ai-chat')
-if (panel || sel || chatRoot) {
-  const css = ensureCss()
+// the companion's strips that are switched on for this browser (app.js has shown them under "preview")
+const companion = [...document.querySelectorAll('[data-companion]')].filter((s) => !s.hidden)
+if (panel || sel || chatRoot || companion.length) {
+  const css = panel || chatRoot ? ensureCss() : null
   const data = watchData()
   const videoId =
     panel?.dataset.videoId || sel?.closest('[data-video-id]')?.dataset.videoId || data.id || /^\/v\/([A-Za-z0-9_-]{11})/.exec(location.pathname)?.[1]
+  // the strip is drawn by app.css; the answer's styles load when a question is reached or asked (initCompanion)
+  if (companion.length && videoId) initCompanion(companion, videoId, data)
   // the panel's box is already in place (app.css): its form goes in once it can paint styled, so nothing in it moves
-  if (panel && videoId) css.then(() => initPanel(panel, videoId))
+  else if (panel && videoId) css.then(() => initPanel(panel, videoId))
   if (sel && videoId) initTranslate(sel, videoId, data)
   if (chatRoot) initChat(chatRoot)
 }

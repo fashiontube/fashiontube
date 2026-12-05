@@ -909,9 +909,12 @@ if (DATA.page === 'play') {
     let r
     try {
       r = await post()
-    } catch {
+    } catch (err) {
       genEl.hidden = true
-      return showMsg(tr('turnstile_failed'), true)
+      // the browser check that did not finish (its own errors, turnstile_*) or no answer at all: offline (audit
+      // 2026-12-04: offline said "The browser check did not finish")
+      const offline = navigator.onLine === false || !/^turnstile_/.test(String(err?.message || ''))
+      return showMsg(tr(offline ? 'account.err.network' : 'turnstile_failed'), true)
     }
     if (!r.ok || !r.body) {
       genEl.hidden = true

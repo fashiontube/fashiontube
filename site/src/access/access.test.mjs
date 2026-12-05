@@ -24,6 +24,8 @@ const out = await build({
       "export { accessRouter, originOk, readCapped, MAX_BODY } from './router.tsx'",
       "export { openapi } from './openapi.ts'",
       "export { MCP_URL } from './page.tsx'",
+      "export { llmsWithoutAgents, LLMS_PAUSED } from './llms.ts'",
+      "export { accessOn } from './switch.ts'",
       "export { Hono } from 'hono'",
       "export { channelFilter } from '../ai/retrieve.ts'",
       "export { ftsRowid } from '../ingest/label.ts'",
@@ -1002,7 +1004,8 @@ test('learning_path and library_guide: no model call; stages; thin topics said s
 function app(vars = {}) {
   const w = world(vars)
   const a = new M.Hono()
-  a.route('/', M.accessRouter(async (c, props) => c.html(`<h1>${props.title}</h1>`)))
+  // the page's title, head and body (the layout is the site's, not tested here)
+  a.route('/', M.accessRouter(async (c, props) => c.html(`<h1>${props.title}</h1>${(await props.head?.toString()) ?? ''}${(await props.children?.toString()) ?? ''}`)))
   a.notFound((c) => c.text('site 404', 404))
   const ex = { waitUntil: (p) => void p.catch(() => undefined), passThroughOnException() {} }
   const req = (path, init = {}, ip = '9.9.9.9') => a.request(path, { ...init, headers: { 'cf-connecting-ip': ip, ...(init.headers ?? {}) } }, w.env, ex)
@@ -1010,23 +1013,62 @@ function app(vars = {}) {
 }
 const rpc = (body, headers = {}) => ({ method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers }, body: JSON.stringify(body) })
 
-test('switch: AGENT_ACCESS unset or "0" = /mcp, /api/v1 and /agents answer 404; the admin route still works', async () => {
+test('switch: AGENT_ACCESS unset or "0" = /mcp and /api/v1 answer a clean 404, /agents says it is paused; the admin route still works', async () => {
   M.resetLimitState()
+  assert.equal(M.accessOn({}), false)
+  assert.equal(M.accessOn({ AGENT_ACCESS: ' 1 ' }), true)
   for (const vars of [{}, { AGENT_ACCESS: '0' }]) {
     const { req } = app({ ...vars, ADMIN_TOKEN: 'tok' })
     const m = await req('/mcp', rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }))
     assert.equal(m.status, 404)
+    assert.equal(m.headers.get('cache-control'), 'no-store')
     assert.match((await m.json()).message, /not enabled/)
-    assert.equal((await req('/api/v1/search?q=chanel')).status, 404)
-    assert.equal((await req('/api/v1/openapi.json')).status, 404)
-    assert.equal((await req('/api/v1')).status, 404)
+    for (const path of ['/api/v1/search?q=chanel', '/api/v1/openapi.json', '/api/v1', '/api/v1/videos/AAAAAAAAAA1', '/api/v1/nothing']) {
+      const r = await req(path)
+      assert.equal(r.status, 404, path)
+      assert.equal((await r.json()).error, 'not_found', path)
+    }
+    assert.equal((await req('/mcp', { method: 'OPTIONS', headers: { origin: 'https://x.example', 'access-control-request-method': 'POST' } })).status, 404, 'no preflight either')
+    // a browser that opens /mcp still lands on the page, which says first that the access is paused
+    const opened = await req('/mcp', { headers: { accept: 'text/html' } })
+    assert.equal(opened.status, 302)
+    assert.equal(opened.headers.get('location'), '/agents')
     const page = await req('/agents')
-    assert.equal(page.status, 404)
-    assert.equal(await page.text(), 'site 404')
+    assert.equal(page.status, 200)
+    const html = await page.text()
+    assert.match(html, /<p class="agents__paused" role="note"><strong>Paused:<\/strong> agent access is switched off while YouTube reviews it/)
+    assert.match(html, /<meta name="robots" content="noindex"\/>/, 'not indexed while paused')
     const admin = await req('/admin/agent-usage', { method: 'POST', headers: { authorization: 'Bearer tok' } })
     assert.equal(admin.status, 200)
     assert.equal((await admin.json()).on, false)
   }
+  // on: the page as before (no notice, indexable)
+  const { req } = app({ AGENT_ACCESS: '1' })
+  const on = await (await req('/agents')).text()
+  assert.ok(!on.includes('<p class="agents__paused"'), 'no notice while on')
+  assert.ok(!on.includes('noindex'))
+})
+
+test('llms.txt: as the file while the access is on; without the access, and saying it is paused, while it is off', async () => {
+  const file = readFileSync(join(here, '..', '..', 'public', 'llms.txt'), 'utf8')
+  const off = M.llmsWithoutAgents(file)
+  assert.ok(off.includes(M.LLMS_PAUSED))
+  for (const gone of ['/mcp', '/api/v1', '/agents', 'agent access', 'MCP server:', '## For AI agents', '## JSON API', 'search_videos', 'the tools']) assert.ok(!off.includes(gone), `${gone} left in: ${off}`)
+  // the rest of the file is kept, line for line
+  for (const kept of ['# FashionTube', '## Main pages', '## About', '- [Search](https://fashiontube.org/search?q=margiela+tabi)', '- [Privacy](https://fashiontube.org/privacy)']) assert.ok(off.includes(kept), kept)
+  assert.ok(file.startsWith(off.split('\n')[0]))
+  assert.doesNotMatch(off, /\n{3}/, 'one blank line between blocks')
+  // through the route: the file from the assets, by the switch
+  const ASSETS = { fetch: async (u) => (new URL(u).pathname === '/llms.txt' ? new Response(file) : new Response('nope', { status: 404 })) }
+  for (const [vars, want] of [[{ AGENT_ACCESS: '1' }, file], [{ AGENT_ACCESS: '0' }, off], [{}, off]]) {
+    const { req } = app({ ...vars, ASSETS })
+    const r = await req('/llms.txt')
+    assert.equal(r.status, 200)
+    assert.match(r.headers.get('content-type'), /^text\/plain; charset=utf-8/)
+    assert.equal(await r.text(), want)
+  }
+  const { req } = app({ ASSETS: { fetch: async () => new Response('nope', { status: 404 }) } })
+  assert.equal((await req('/llms.txt')).status, 404)
 })
 
 test('routes on: MCP over HTTP with CORS, preflight, Origin 403, body cap 413, the HTTP mirror, 429 after 30 a minute', async () => {

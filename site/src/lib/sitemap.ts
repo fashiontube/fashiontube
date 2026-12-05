@@ -3,7 +3,8 @@
 //
 // Files, each <= 50,000 URLs and <= 50 MB uncompressed:
 //   pages.xml.gz        home, browse, live, the Shorts feed, guides, about, agents (with AGENT_ACCESS), the 6 shelves,
-//                       the 26 tiers and their channel views. Not: account, search, ask, the guides' play pages (noindex,
+//                       the 26 tiers and their channel views, the name index pages and their chips (/names/…). Not:
+//                       account, search, ask, the guides' play pages (noindex,
 //                       robots.txt), For You / later / history (noindex), the legal pages.
 //   channels.xml.gz     every channel, at its canonical /c/@handle (/c/<id> without a handle); lastmod = its newest upload
 //   names-<k>.xml.gz    /e/<slug> of names with at least SITEMAP.minNameVideos listed long videos (entities.count)
@@ -21,6 +22,7 @@
 // Kill switch: SITEMAP_ENABLED "0" (anything else = on). The files already written are still served.
 import { SHELF_KEYS } from './db'
 import { TIERS, VIDEO_ID_RE } from './format'
+import { indexPaths } from './name-index'
 import { channelCanonical, videoCanonical } from './seo'
 
 export const SITEMAP = {
@@ -132,6 +134,8 @@ export function staticPaths(env: { AGENT_ACCESS?: string }): string[] {
     ...SHELF_KEYS.map((s) => `/s/${s}`),
     ...TIERS.map((t) => `/t/${t}`),
     ...TIERS.map((t) => `/t/${t}?view=channels`),
+    // the name index pages and each of their chips (lib/name-index.ts), first pages only, like the views above
+    ...indexPaths(),
   ]
 }
 /** A channel page's canonical: /c/@handle, or /c/<channel id> without a handle (lib/seo.ts channelCanonical). */

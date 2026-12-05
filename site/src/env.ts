@@ -19,7 +19,12 @@ export type Bindings = {
   CANONICAL_HOST?: string // the site's one host (fashiontube.org): GET/HEAD on any other host answer 301 there (lib/https.ts); "" = off
   DB_READ_REPLICAS?: string // "1": requests read D1 through a session, so a read replica can answer (ai/worker.ts). Needs read replication enabled on the database
   SITEMAP_ENABLED?: string // "0" = the cron builds no sitemap (lib/sitemap.ts); anything else = on (default). Files already built are still served
+  NAME_INDEX_ENABLED?: string // "0" = the cron computes no name index pages (lib/name-index.ts); anything else = on (default). Values already stored are still served
   PLAYER_POSTER?: string // "0" = the watch page loads YouTube's player at once, as before 11-27; anything else = on (default): our poster and play button, the player made on the press (views/pages.tsx WatchPage, public/watch.js)
+  // the AI's entrances (ai/entry.ts): "1" on (default), "preview" = only in a browser that opened a page with ?ai_preview=1, "0" off
+  AI_COMPANION?: string // the watch page's ready questions about the video (the strip that replaces "Ask about this video")
+  AI_FLOAT?: string // the round Ask button on every page, with questions about where the visitor is
+  AI_FLOAT_RING?: string // the living ring around that button and the question that slides out of it (public/ask-ring.js); "0" = the plain button
   // agent access (src/access/): the MCP server at /mcp, the JSON API at /api/v1 and the /agents page
   AGENT_ACCESS?: string // "1" = on; anything else (default "0") = those routes answer 404
   AGENT_LIMIT_IP_DAY?: string // tool calls per IP per ET day (default 300)

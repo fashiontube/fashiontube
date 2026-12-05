@@ -15,7 +15,7 @@
 // The exact stage (query, and the tail for n > 50) has its own budget (AI_VECTOR_EXACT_MS, default 1000 ms from the
 // start). Late or failed = the approximate order, its scores lifted by floor − approxFloor of the profile, so that
 // every caller compares one floor (the exact one) and the approximate floor applies: never no floor. A late tail (n > 50)
-// keeps the exact 50 alone. similar() (related2) stays approximate: it compares stored vectors with their own mean.
+// keeps the exact 50 alone. similar() (recommend) stays approximate: it compares stored vectors with their own mean.
 // Only a type import and erasable TypeScript, so node runs it directly (tests).
 import type { EmbedProfile } from './embed-model'
 

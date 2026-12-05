@@ -103,6 +103,9 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
+  /* the same insets by reading direction: the rail and the page's start edge sit on the start side (right in Arabic) */
+  --safe-start: var(--safe-left);
+  --safe-end: var(--safe-right);
 
   /* motion: short, spring-like */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
@@ -111,6 +114,10 @@
   --press-scale: 0.97; /* every press, touch or pointer: buttons, chips, tiles, tabs, cards (docs/DESIGN.md §4) */
   --dur-fade: 200ms;
   --dur-sheet: 320ms;
+}
+:root[dir="rtl"] {
+  --safe-start: var(--safe-right);
+  --safe-end: var(--safe-left);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -320,6 +327,11 @@ html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   background: var(--bg);
+  /* a guard, not a fix: nothing should be wider than the screen. With the root clipping, body clips on its own below,
+     so a box that sticks out adds no width to the page and the page cannot pan sideways (under body's overflow-x:
+     hidden alone, which goes to the viewport, a box that stuck out still widened the page). clip, unlike hidden, makes
+     no scroll container, so the sticky header still sticks; a browser without clip keeps the hidden on body. */
+  overflow-x: clip;
 }
 body {
   margin: 0;
@@ -327,6 +339,7 @@ body {
   color: var(--text);
   font: 400 15px / 1.45 var(--font-sans);
   overflow-x: hidden;
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
@@ -1280,6 +1293,12 @@ html.is-scrolled .appbar {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+/* the agreement line's links: the footer's own colour, told apart by their underline */
+.site-footer__agree a {
+  text-decoration: underline;
+  text-decoration-thickness: from-font;
+  text-underline-offset: 2px;
+}
 .fixture-banner {
   padding: 8px var(--gutter);
   background: var(--bg-2);
@@ -1454,6 +1473,12 @@ html.is-scrolled .appbar {
   gap: 10px;
   padding: 6px var(--gutter);
   overflow-x: auto;
+  /* sideways only. overflow-x: auto alone makes overflow-y auto too, and with a pixel of content below the row (the
+     chips' hit areas) the row scrolled up and down as well: iOS let a finger drag the chips in every direction inside
+     the row, cut through the middle under an empty band (iPhone Duo, 11-29). A swipe that reaches the row's end stays
+     in the row instead of moving the page or turning into the browser's back swipe. */
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
   scroll-padding: 0 var(--gutter);
   scrollbar-width: none;
 }
@@ -2076,6 +2101,105 @@ html.is-scrolled .appbar {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+/* home name shelves (houses, designers, seasons): the same tiles in one row that scrolls sideways, like the Shorts row.
+   As many across as the browse tiles below fit in the same width (their minmax(220px, 1fr) grid: n tiles from
+   236n - 16 px), so both line up; on touch screens 0.3 of the next one peeks in, since there are no arrows. */
+.scroller--tiles {
+  container-type: inline-size;
+}
+.scroller--tiles > * {
+  --tile-cols: 2;
+  --tile-peek: 0;
+  --tile-gap: 16px;
+  --tile-w: calc((100cqw - (var(--tile-cols) + var(--tile-peek) - 1) * var(--tile-gap)) / (var(--tile-cols) + var(--tile-peek)));
+}
+@container (min-width: 692px) {
+  .scroller--tiles > * {
+    --tile-cols: 3;
+  }
+}
+@container (min-width: 928px) {
+  .scroller--tiles > * {
+    --tile-cols: 4;
+  }
+}
+@container (min-width: 1164px) {
+  .scroller--tiles > * {
+    --tile-cols: 5;
+  }
+}
+@container (min-width: 1400px) {
+  .scroller--tiles > * {
+    --tile-cols: 6;
+  }
+}
+@container (min-width: 1636px) {
+  .scroller--tiles > * {
+    --tile-cols: 7;
+  }
+}
+@media (pointer: coarse) {
+  .scroller--tiles > * {
+    --tile-peek: 0.3;
+  }
+}
+.scroller--tiles .scroller__arrow {
+  top: calc(var(--tile-w) * 9 / 16 / 2);
+}
+/* two classes: the phone block's .tiles columns (1fr 1fr) must not reach the row */
+.tiles.tiles--row {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: var(--tile-w);
+  column-gap: var(--tile-gap);
+  margin: 0 calc(-1 * var(--gutter));
+  padding: 0 var(--gutter) 4px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-padding: 0 var(--gutter);
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+.tiles--row::-webkit-scrollbar {
+  display: none;
+}
+.tiles--row .tile {
+  scroll-snap-align: start;
+}
+.tile--name .tile__name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tile--name .tile__count {
+  padding-inline-start: 0;
+}
+/* name index pages (/names/…, the name shelves' "More"): the browse tiles' grid; a name without a picture keeps the
+   picture's place, its first letter in it */
+.tile__img--none {
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1;
+}
+.names-page .section {
+  margin-top: 8px;
+}
+/* /browse: the three index pages as one grouped list, on every screen (no icons: label and chevron) */
+.names-rows .names-rows__row {
+  grid-template-columns: minmax(0, 1fr) 24px;
+}
+.sheet-list.names-rows li + li .sheet-list__row::before {
+  inset-inline-start: 4px;
+}
+@media (min-width: 768px) {
+  .names-rows {
+    max-width: 560px;
+  }
+}
 
 /* ------------------------------------------------------------------ channels */
 .avatar {
@@ -2581,6 +2705,568 @@ html.is-scrolled .appbar {
     display: none;
   }
 }
+
+/* ------------------------------------------------------------------ the AI's entrances (src/ai/entry.ts)
+   The watch page's companion: the video's ready questions as the search page's Ask chips (a hairline in the AI
+   gradient), the answer panel (public/ai.js; ai.css) and the field for one's own question, which replaces the old
+   "Ask about this video" box. The markup has it twice (views/pages.tsx Companion): under the title block where the page
+   is one column, at the top of the side column from 1180 px, beside the player, so an answer opens next to the video
+   that keeps playing. Without scripts there is nothing to answer with: hidden. */
+.companion {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin-top: 18px;
+}
+.companion--side {
+  display: none;
+}
+@media (min-width: 1180px) {
+  .companion--main {
+    display: none;
+  }
+  .companion--side {
+    display: grid;
+    margin: 0 0 28px;
+  }
+}
+@media (scripting: none) {
+  .companion {
+    display: none !important;
+  }
+}
+.companion__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.companion__qs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.companion__qs > li {
+  display: flex;
+  flex: none; /* each question keeps its own width: in the phone's sideways row they never squeeze into each other */
+  max-width: 100%;
+}
+.companion__q {
+  cursor: pointer;
+}
+/* the Ask button on this page brings the strip into view: its questions glow once */
+.companion.is-called .companion__q {
+  box-shadow: 0 0 0 3px rgb(var(--ai-mid) / var(--ai-halo));
+}
+.companion__ask {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.companion__input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--fill);
+  color: inherit;
+  font-size: 16px; /* no iOS zoom on focus */
+  text-overflow: ellipsis;
+  outline: none;
+}
+.companion__input::placeholder {
+  color: var(--text-3);
+  text-overflow: ellipsis;
+}
+.companion__input:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+/* the quiet grey Ask piece of the header's field, with its sweep (.ask-btn) */
+.companion__send {
+  flex: none;
+  height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ask-fill);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform var(--dur-press) var(--ease-out);
+}
+.companion__send:active {
+  transform: scale(var(--press-scale));
+}
+.companion__send:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+@media (max-width: 767.98px) {
+  /* the questions: one row that scrolls sideways only (as the chips row): an up or down swipe on it moves the page */
+  .companion__qs {
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+  }
+}
+
+/* ---- the round Ask button (views/layout.tsx AskFloat; public/app.js shows it, public/ask-sheet.js opens its sheet).
+   A floating layer, so glass (the tab capsule's clear material, docs/DESIGN.md §5: with the top bar and the tab bar it
+   is the third glass block, and it steps aside when a sheet makes a fourth); the Ask glyph and its sweep. In the
+   bottom-end corner inside the safe areas: above the phone tab bar, never over the player (pinned at the top on
+   phones; hidden on the watch page's full-screen landscape player and on /shorts). */
+.ask-fab {
+  --fab: 52px;
+  position: fixed;
+  /* above the page, its cards (2) and the phone's pinned player (31), under the side menu and its scrim (34, 35: the
+     button sat over an open drawer on tablets) and the tab bar (45) */
+  z-index: 33;
+  inset-inline-end: calc(24px + var(--safe-end));
+  bottom: calc(24px + var(--safe-bottom));
+  display: grid;
+  place-items: center;
+  width: var(--fab);
+  height: var(--fab);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: var(--glass-ring);
+  color: var(--text);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity var(--dur-fade) var(--ease-out), transform var(--dur-fade) var(--ease-out), background-color var(--dur-fade) var(--ease-out);
+}
+/* resting over a card's buttons (on touch screens its watch-later clock sits in the card's meta row, where the button
+   floats): the glass turns nearly opaque, so the clock never shows through as part of the button (12-01, seen on a
+   folding phone); whatever of it lies outside the circle still takes a tap (the button's hit area is its circle) */
+@media (pointer: coarse) {
+  .ask-fab.is-over-action {
+    --g-a: 0.9;
+  }
+}
+/* the sweep in a round button: its strip is taller than wide, so a 105° gradient ending at the strip's corners was still
+   at a fifth of its light along the strip's edge, a hard vertical line across the glass (seen 12-01, both engines); the
+   light now fades out within the strip */
+.ask-fab .ask-btn__sheen::before {
+  background: linear-gradient(105deg, rgb(var(--sheen) / 0) 28%, rgb(var(--sheen) / var(--sheen-a)) 50%, rgb(var(--sheen) / 0) 72%);
+}
+.ask-fab .ask-spark {
+  width: 24px;
+  height: 24px;
+}
+.ask-fab .ask-spark__star {
+  width: 100%;
+  height: 100%;
+  filter: var(--glass-halo-icon);
+}
+.ask-fab:active,
+.ask-fab.is-pressed {
+  transform: scale(var(--press-scale));
+  transition-duration: var(--dur-press);
+}
+/* keyboard focus: the site's focus ring (outside the AI ring when there is one). A finger or a pointer that closed the
+   sheet leaves no ring: ask-sheet.js gives focus back to the button only after a key (12-01: in WebKit a script's focus
+   after a tap outside the sheet matched :focus-visible, and the button kept a blue ring that read as part of its design) */
+.ask-fab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.ask-fab.has-ring:focus-visible {
+  outline-offset: 7px;
+}
+/* a text field has focus, the companion's answer or the sheet is open */
+.ask-fab.is-away {
+  opacity: 0;
+  transform: scale(0.86);
+  pointer-events: none;
+}
+/* the end of a page scrolls out from under the button */
+body.has-fab .page {
+  padding-bottom: 72px;
+}
+@media (max-width: 767.98px) {
+  .ask-fab {
+    --fab: 50px;
+    inset-inline-end: max(16px, var(--safe-end));
+    bottom: calc(max(10px, var(--safe-bottom)) + var(--tabbar-h) + 12px);
+  }
+  body.has-fab .page {
+    padding-bottom: calc(var(--tabbar-h) + max(10px, var(--safe-bottom)) + 8px + 62px);
+  }
+}
+/* wide phones: the tab bar stops at 520 px and centres; the button keeps to its end edge */
+@media (min-width: 560px) and (max-width: 767.98px), (min-width: 440px) and (max-width: 767.98px) and (min-aspect-ratio: 3/5) {
+  .ask-fab {
+    inset-inline-end: max(16px, var(--safe-end), calc((100vw - 520px) / 2));
+  }
+}
+/* the tablet layout on a touch screen (an unfolded folding phone, a phone on its side): no tab bar */
+@media (pointer: coarse) and (min-width: 768px) {
+  .ask-fab {
+    inset-inline-end: calc(16px + var(--safe-end));
+    bottom: calc(16px + var(--safe-bottom));
+  }
+}
+@media (orientation: landscape) and (max-height: 540px) and (pointer: coarse) {
+  body[data-page="watch"] .ask-fab {
+    display: none;
+  }
+}
+/* a folding phone opened on its side, a touch tablet held sideways, one column (891 x 627, 12-05): the watch page's
+   title block ends at the bottom of the first screen, where the button floats, and it covered the end of "Watch on
+   YouTube". The action row keeps the button's width and a gap clear at its end (52 + 16 from the corner, less the
+   page's 24 px margin, + 8); the button itself does not move, and no other layout changes. */
+@media (pointer: coarse) and (orientation: landscape) and (min-width: 768px) and (max-width: 1179.98px) and (min-height: 541px) {
+  body.has-fab[data-page="watch"] .channel-line__actions {
+    padding-inline-end: 52px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ask-fab {
+    transition: none;
+  }
+}
+@media print {
+  .ask-fab,
+  .ask-peek {
+    display: none;
+  }
+}
+
+/* ---- the ring around the round Ask button (AI_FLOAT_RING; public/ask-ring.js; docs/DESIGN.md, the ring). The ask
+   box's light bent round the button: the expert is here, attentive. 2.5 px outside the glass, so it reads as a
+   ring of its own, and it turns once every --ai-lap like the box's lights, and breathes (scale and opacity, 5.6 s).
+   States, set by ask-ring.js on the button: .has-ring (on; data-ring = the look: a the hairline, b the halo, c the
+   orbit), .is-writing (an answer is being written: the warm layer shows, the turn runs three times faster), .has-unread
+   (a finished answer not read yet: the dot), .is-paused (the tab is hidden: everything stops). One-off motions are Web
+   Animations: one quicker turn on arrival and a bright one when an answer is done (.ask-ring__flash), the greeting that
+   draws the ring once (.is-greeting, a conic mask), a soft pulse after a pause and the turn that follows the scroll
+   (.ask-ring__turn). Only rotate, scale, transform and opacity move, so the compositor runs them; the gradients and
+   masks are painted once. The ring has no hit area: a finger hits the button's own circle, as before. Gradients use one
+   colour at two alphas or two colours, never `transparent` (§5.6). Reduced motion: a still ring, no label. */
+.ask-ring,
+.ask-fab__unread {
+  display: none;
+}
+.ask-fab.has-ring .ask-ring,
+.ask-fab.has-ring .ask-fab__unread {
+  display: block;
+}
+.ask-ring {
+  --ring-w: 1.75px;
+  --ring-gap: 2.5px;
+  position: absolute;
+  inset: calc(-1 * (var(--ring-gap) + var(--ring-w)));
+  z-index: -2; /* under the sweep and the sparkle, above the glass's own fill */
+  border-radius: 50%;
+  pointer-events: none;
+  animation: ask-ring-breathe-a 5.6s ease-in-out infinite;
+}
+.ask-ring__turn,
+.ask-ring__spin {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+}
+/* the scroll's share of the turn (ask-ring.js sets `rotate`): eased, so it follows and settles */
+.ask-ring__turn {
+  transition: rotate 1.1s var(--ease-out);
+}
+.ask-ring__spin {
+  animation: ask-ring-spin var(--ai-lap) linear infinite;
+}
+/* the band: the ring's outer edge to --ring-w inside it (the ask box's own mask: border box minus content box) */
+.ask-ring__spin::before,
+.ask-ring__warm,
+.ask-ring__flash {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: var(--ring-w);
+  border-radius: 50%;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+/* a, the hairline: the box's still violet line with its two warm lights half a lap apart */
+.ask-ring__spin::before {
+  background: conic-gradient(
+    rgb(var(--ai-cool) / 0.62) 0deg,
+    rgb(var(--ai-mid) / 0.8) 16deg,
+    rgb(var(--ai-hot) / 1) 32deg,
+    rgb(var(--ai-mid) / 0.82) 50deg,
+    rgb(var(--ai-cool) / 0.6) 84deg,
+    rgb(var(--ai-mid) / 0.46) 132deg,
+    rgb(var(--ai-cool) / 0.62) 180deg,
+    rgb(var(--ai-mid) / 0.8) 196deg,
+    rgb(var(--ai-hot) / 1) 212deg,
+    rgb(var(--ai-mid) / 0.82) 230deg,
+    rgb(var(--ai-cool) / 0.6) 264deg,
+    rgb(var(--ai-mid) / 0.46) 312deg,
+    rgb(var(--ai-cool) / 0.62) 360deg
+  );
+}
+/* while an answer is written: the sweep's warm colours, three peaks so the faster turn shows */
+.ask-ring__warm {
+  background: conic-gradient(
+    rgb(var(--ai-hot) / 1) 0deg,
+    rgb(var(--ai-mid) / 0.75) 60deg,
+    rgb(var(--ai-hot) / 1) 120deg,
+    rgb(var(--ai-mid) / 0.75) 180deg,
+    rgb(var(--ai-hot) / 1) 240deg,
+    rgb(var(--ai-mid) / 0.75) 300deg,
+    rgb(var(--ai-hot) / 1) 360deg
+  );
+  opacity: 0;
+  transition: opacity 500ms var(--ease-out);
+}
+.ask-fab.is-writing .ask-ring__warm {
+  opacity: 0.9;
+}
+/* one bright light that runs once round (arrival, an answer done, the greeting): ask-ring.js turns it */
+.ask-ring__flash {
+  background: conic-gradient(
+    rgb(var(--ai-cool) / 0) 0deg,
+    rgb(var(--ai-cool) / 0) 200deg,
+    rgb(var(--ai-mid) / 0.7) 300deg,
+    rgb(var(--ai-hot) / 1) 350deg,
+    rgb(255 255 255 / 1) 357deg,
+    rgb(var(--ai-hot) / 0) 360deg
+  );
+  opacity: 0;
+}
+/* the greeting (a signed-in visitor, once a session): the ring draws itself round from the top */
+@property --ring-draw {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 360deg;
+}
+.ask-fab.is-greeting .ask-ring__turn {
+  -webkit-mask: conic-gradient(#000 var(--ring-draw), rgb(0 0 0 / 0) 0);
+  mask: conic-gradient(#000 var(--ring-draw), rgb(0 0 0 / 0) 0);
+  animation: ask-ring-draw 1.3s var(--ease-out) both;
+}
+@keyframes ask-ring-draw {
+  from {
+    --ring-draw: 0deg;
+  }
+  to {
+    --ring-draw: 360deg;
+  }
+}
+@keyframes ask-ring-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+@keyframes ask-ring-breathe-a {
+  0%,
+  100% {
+    scale: 1;
+    opacity: 0.78;
+  }
+  50% {
+    scale: 1.03;
+    opacity: 1;
+  }
+}
+/* b, the halo: a soft light that breathes outward from the glass; the line itself barely there */
+.ask-fab[data-ring="b"] .ask-ring {
+  inset: -13px;
+  animation-name: ask-ring-breathe-b;
+}
+.ask-fab[data-ring="b"] .ask-ring__spin {
+  animation-duration: 9s;
+}
+.ask-fab[data-ring="b"] .ask-ring__spin::before,
+.ask-fab[data-ring="b"] .ask-ring__warm,
+.ask-fab[data-ring="b"] .ask-ring__flash {
+  padding: 0;
+  -webkit-mask: radial-gradient(closest-side, rgb(0 0 0 / 0) 66%, rgb(0 0 0 / 1) 75%, rgb(0 0 0 / 0.35) 87%, rgb(0 0 0 / 0) 100%);
+  -webkit-mask-composite: source-over;
+  mask: radial-gradient(closest-side, rgb(0 0 0 / 0) 66%, rgb(0 0 0 / 1) 75%, rgb(0 0 0 / 0.35) 87%, rgb(0 0 0 / 0) 100%);
+  mask-composite: add;
+}
+.ask-fab[data-ring="b"] .ask-ring::after {
+  content: "";
+  position: absolute;
+  inset: calc(13px - 2.5px - 1px);
+  padding: 1px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, rgb(var(--ai-cool) / 0.4), rgb(var(--ai-mid) / 0.3));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+@keyframes ask-ring-breathe-b {
+  0%,
+  100% {
+    scale: 0.96;
+    opacity: 0.5;
+  }
+  50% {
+    scale: 1.1;
+    opacity: 0.95;
+  }
+}
+/* c, the orbit: a thin still line, and one small bright point that travels round it (faster while it answers) */
+.ask-fab[data-ring="c"] .ask-ring {
+  --ring-w: 1px;
+  --ring-gap: 3px;
+  animation-name: ask-ring-breathe-c;
+}
+.ask-fab[data-ring="c"] .ask-ring__spin::before {
+  background: conic-gradient(rgb(var(--ai-cool) / 0.5), rgb(var(--ai-mid) / 0.36) 180deg, rgb(var(--ai-cool) / 0.5));
+}
+.ask-fab[data-ring="c"] .ask-ring__spin::after {
+  content: "";
+  position: absolute;
+  top: calc(var(--ring-w) / 2 - 3px);
+  left: calc(50% - 3px);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(255 255 255 / 1), rgb(var(--ai-hot) / 1) 45%, rgb(var(--ai-mid) / 0.9) 75%, rgb(var(--ai-mid) / 0));
+  box-shadow: 0 0 6px 1px rgb(var(--ai-hot) / 0.55);
+}
+@keyframes ask-ring-breathe-c {
+  0%,
+  100% {
+    scale: 1;
+    opacity: 0.8;
+  }
+  50% {
+    scale: 1.02;
+    opacity: 1;
+  }
+}
+/* a finished answer the visitor has not seen yet (the sheet was closed while it was written): a dot on the ring, top end */
+.ask-fab__unread {
+  position: absolute;
+  top: -1px;
+  inset-inline-end: -1px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: rgb(var(--ai-mid));
+  box-shadow: 0 0 0 2px var(--bg);
+  pointer-events: none;
+  scale: 0;
+  transition: scale 220ms var(--ease-out);
+}
+.ask-fab.has-unread .ask-fab__unread {
+  scale: 1;
+}
+/* the tab is hidden: nothing turns (the browser would mostly stop anyway; this is the promise) */
+.ask-fab.is-paused :is(.ask-ring, .ask-ring__spin, .ask-ring__turn),
+.ask-fab.is-paused .ask-btn__sheen::before {
+  animation-play-state: paused;
+}
+
+/* the label: one of the page's questions slides out of the ring towards the page and goes back into it after a few
+   seconds (ask-ring.js; at most once per subject a session). The button's glass, denser for reading over thumbnails,
+   with the ask box's hairline; one line, its width capped by the room beside the button (--peek-room, measured once
+   when it shows), 13 px when 14 does not fit, an ellipsis only for a name too long for that. Placed by ask-ring.js from
+   the button's own box (top, left or right): the button's position rules stay the only ones. */
+.ask-peek {
+  --g-a: 0.9; /* denser than a sheet: a few words over whatever the page has there (text under it must not read through) */
+  position: fixed;
+  z-index: 33;
+  display: flex;
+  align-items: center;
+  max-width: min(340px, calc(var(--peek-room, 340px) - var(--safe-start)));
+  height: 38px;
+  margin: 0;
+  padding: 0 15px;
+  border: 0;
+  border-radius: 999px;
+  box-shadow: var(--glass-shadow);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  opacity: 0;
+  transform: translate(var(--peek-from, 14px, 0px)) scale(0.9);
+  transform-origin: var(--peek-origin, right center);
+  transition: opacity 220ms var(--ease-out), transform 420ms var(--ease-sheet);
+}
+.ask-peek[hidden] {
+  display: none;
+}
+.ask-peek:not(.is-out) {
+  pointer-events: none;
+}
+.ask-peek.is-out {
+  opacity: 1;
+  transform: none;
+}
+.ask-peek.is-out.is-pressed,
+.ask-peek.is-out:active {
+  transform: scale(var(--press-scale));
+  transition-duration: var(--dur-press);
+}
+/* the hairline: the ask box's outline */
+.ask-peek::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: var(--ai-line);
+  opacity: var(--ai-ring-o);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+/* 38 px drawn, 46 px to a finger */
+.ask-peek::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+.ask-peek__text {
+  overflow: hidden;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-shadow: var(--glass-halo);
+}
+.ask-peek.is-tight {
+  padding: 0 12px;
+}
+.ask-peek.is-tight .ask-peek__text {
+  font-size: 13px;
+}
+.ask-peek:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* a still ring: no breathing, no turn; the label never comes (ask-ring.js does not show it either) */
+  .ask-ring,
+  .ask-ring__spin,
+  .ask-fab.is-greeting .ask-ring__turn {
+    animation: none;
+  }
+  .ask-ring__turn,
+  .ask-ring__warm,
+  .ask-fab__unread {
+    transition: none;
+  }
+  .ask-peek {
+    display: none !important;
+  }
+}
 .transcript {
   margin-top: 28px;
 }
@@ -2947,6 +3633,37 @@ html.is-scrolled .appbar {
 }
 .ai-spark {
   flex: none;
+}
+
+/* ---- the page's own questions in its flow (2026-12-04; views/components.tsx PageAskRow, public/page-ask.js): the
+   search page's Ask chips under a label naming the subject, in the head of a name, channel or channel-category page and
+   under the home page's line about the site. Drawn at their size from the first paint (nothing moves when the script
+   arrives); a tap opens the companion's answer panel under them (ai.css .companion__panel), as wide as a column of
+   reading text. */
+.page-ask {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin-top: 16px;
+}
+.page-ask .ask-row__label {
+  margin: 0;
+  line-height: 18px;
+}
+.page-ask__q {
+  cursor: pointer;
+}
+.page-ask__panel {
+  max-width: 800px;
+}
+.ent-head .page-ask {
+  margin-top: 18px;
+}
+.home > .page-ask {
+  margin: -8px 0 26px;
+}
+.tier-page > .page-ask {
+  margin: -6px 0 24px;
 }
 
 /* the answer: a placeholder of the panel's size until /ai.js mounts it; one line when it is off */
@@ -4691,6 +5408,8 @@ body[data-page="shorts"] .site-footer {
     margin: 1px calc(-16px - var(--safe-right)) -7px calc(-16px - var(--safe-left));
     padding: 7px calc(16px + var(--safe-right)) 7px calc(16px + var(--safe-left));
     overflow-x: auto;
+    overflow-y: hidden; /* sideways only, like the chips row (.chips-bar__track): an up or down swipe goes to the feed */
+    overscroll-behavior-x: contain;
     scrollbar-width: none;
   }
   .short__chips::-webkit-scrollbar {
@@ -4737,6 +5456,9 @@ body[data-page="shorts"] .site-footer {
   }
   .scroller--shorts {
     --shorts-cols: 2.4;
+  }
+  .scroller--tiles > * {
+    --tile-gap: 12px;
   }
   .shorts-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4789,13 +5511,15 @@ body[data-page="shorts"] .site-footer {
   .appbar__row {
     padding-right: max(16px, var(--safe-right));
   }
+  /* the rail and the page's start edge on the start side's inset, the end edge on the end side's (Arabic: the rail
+     stays out of a camera band on the right, the cards out of one on the left) */
   .rail {
-    inset-inline-start: var(--safe-left);
+    inset-inline-start: var(--safe-start);
     padding-bottom: calc(24px + var(--safe-bottom));
   }
   .page {
-    margin-inline-start: calc(var(--rail-space) + var(--safe-left));
-    margin-inline-end: max(0px, calc(var(--safe-right) - var(--gutter)));
+    margin-inline-start: calc(var(--rail-space) + var(--safe-start));
+    margin-inline-end: max(0px, calc(var(--safe-end) - var(--gutter)));
   }
   .site-footer {
     padding-bottom: calc(40px + var(--safe-bottom));
@@ -4837,12 +5561,26 @@ body[data-page="shorts"] .site-footer {
     position: absolute;
     inset: -8px -4px;
   }
+  /* the chips row's hit areas stay inside its 44 px track (8 px reached 2 px past it and made the row scroll up and
+     down: .chips-bar__track) */
+  .chips-bar .chip::after {
+    inset-block: -6px;
+  }
   .pill,
   .search-form__ask {
     position: relative;
   }
   .search-form .ask-hint {
     line-height: 44px;
+  }
+  /* ≥ 16 px, as on phones: iOS Safari zooms the page in when a smaller field is focused and stays zoomed, and the
+     zoomed page then drags in every direction (an iPhone on its side or an open folding phone gets this layout) */
+  .search-form__input,
+  .input {
+    font-size: 16px;
+  }
+  .search-form__input::placeholder {
+    font-size: 15px;
   }
 }
 /* touch: the small chips in the description box (28 px) and under a Short (30 px) get a 44 px hit area too */
@@ -4852,6 +5590,11 @@ body[data-page="shorts"] .site-footer {
     content: "";
     position: absolute;
     inset: -8px -3px;
+  }
+  /* 44 px exactly, inside the 7 px the row under a Short leaves above and below its chips (8 px reached 1 px past it,
+     and the row scrolled up and down too) */
+  .short__chips .chip::after {
+    inset-block: -7px;
   }
 }
 
@@ -5315,14 +6058,88 @@ html:lang(ar) .tabbar__label {
 }
 
 /* The chips row scrolls on through the safe-area band beside the page (an iPhone Duo's camera column), so it is not
-   cut off before the screen's edge; its first and last chips still rest inside the safe area (11-29). */
+   cut off before the screen's edge; its first and last chips still rest inside the safe area (11-29). By reading
+   direction, the way the page's own margins are set: the bleed is exactly the inset the page leaves on that side, so the
+   row reaches the screen's edge and never past it (with physical sides it stuck 60 px out of an Arabic page whose band
+   is on the left, and the page panned sideways). */
 .chips-bar {
-  --bleed-l: max(0px, calc(var(--safe-left) - var(--gutter)));
-  --bleed-r: max(0px, calc(var(--safe-right) - var(--gutter)));
-  margin-left: calc(-1 * var(--gutter) - var(--bleed-l));
-  margin-right: calc(-1 * var(--gutter) - var(--bleed-r));
+  --bleed-start: max(0px, calc(var(--safe-start) - var(--gutter)));
+  --bleed-end: max(0px, calc(var(--safe-end) - var(--gutter)));
+  margin-inline: calc(-1 * var(--gutter) - var(--bleed-start)) calc(-1 * var(--gutter) - var(--bleed-end));
 }
 .chips-bar__track {
-  padding-left: calc(var(--gutter) + var(--bleed-l));
-  padding-right: calc(var(--gutter) + var(--bleed-r));
+  padding-inline: calc(var(--gutter) + var(--bleed-start)) calc(var(--gutter) + var(--bleed-end));
+}
+/* The rows of cards and tiles that scroll sideways (the Runway shelf, the Shorts row, the name rows, the guides) do the
+   same: they scroll on through the band, and at either end of the row the first and last card rest inside the safe area
+   (the padding and the snap padding are the inset). The page's grids keep to the safe area. */
+.shelf,
+.shorts-row,
+.tiles.tiles--row,
+.guide-row {
+  --bleed-start: max(0px, calc(var(--safe-start) - var(--gutter)));
+  --bleed-end: max(0px, calc(var(--safe-end) - var(--gutter)));
+  margin-inline: calc(-1 * var(--gutter) - var(--bleed-start)) calc(-1 * var(--gutter) - var(--bleed-end));
+  padding-inline: calc(var(--gutter) + var(--bleed-start)) calc(var(--gutter) + var(--bleed-end));
+  scroll-padding-inline: calc(var(--gutter) + var(--bleed-start)) calc(var(--gutter) + var(--bleed-end));
+}
+/* from 768 px the rail holds the start side (the inset is outside the rail): the row bleeds on the end side only */
+@media (min-width: 768px) {
+  .chips-bar,
+  .shelf,
+  .shorts-row,
+  .tiles.tiles--row,
+  .guide-row {
+    --bleed-start: 0px;
+  }
+}
+
+/* ================================================================== the Home Screen app (display-mode: standalone)
+   Opened from the Home Screen, iOS lays the page out beside the status area and paints that area itself, in the
+   page's own colour (docs/DESIGN.md, Home Screen app; layout.tsx, the status bar style). So the header is the page
+   itself while nothing is under it, like a system bar at the scroll edge: the status area above it and the band
+   beside it are one surface with it, in both themes (the glass at rest was a lighter graphite strip under a black
+   band in the dark theme). The glass comes on once the page scrolls under the header. No browser back button there:
+   the header has its own. The chrome has no long-press callouts or text selection, and the page does not
+   rubber-band (there is no pull-to-refresh to keep), so the header never comes loose from the status area. A Safari
+   tab is unchanged. */
+.appbar__back {
+  display: none;
+}
+@media (display-mode: standalone) {
+  html {
+    overscroll-behavior-y: none;
+  }
+  .appbar {
+    transition: border-color var(--dur-fade), background-color var(--dur-fade);
+  }
+  html:not(.is-scrolled) .appbar.glass {
+    background-color: rgb(var(--glass-rgb) / 0);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  body:not([data-page="home"]) .appbar__back {
+    display: inline-grid;
+  }
+  .appbar :is(.brand, .icon-btn, .appbar__title, .search-form__ask),
+  .rail,
+  .tabbar,
+  .chips-bar,
+  .ask-fab,
+  .sheet__head {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+@media (display-mode: standalone) and (max-width: 767.98px) {
+  /* the chevron on the 16 px gutter, the logo right after it */
+  .appbar__back {
+    margin-inline: -10px -6px;
+  }
+}
+@media (display-mode: standalone) and (prefers-reduced-motion: reduce) {
+  .appbar {
+    transition: none;
+  }
 }

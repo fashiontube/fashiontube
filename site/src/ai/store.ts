@@ -44,4 +44,3 @@ export type TrDoc = {
 
 export const trKey = (id: string, lang: string) => `tr/${id}/${lang}.json`
 export const sumKey = (id: string, lang: string) => `sum:${id}:${lang}`
-export const SUMMARY_TTL = 60 * 60 * 24 * 30

@@ -100,7 +100,11 @@ export type Usage = {
 }
 /** commit: after the model call (countRequest false = no answer: the request is not counted, its tokens are).
  *  release: no model call was made after all (Turnstile refused, a board, a cache hit): everything taken goes back. */
-export type Ticket = { usage: Usage; commit(tokens: number, countRequest?: boolean): void; release(): void }
+export type Ticket = {
+  usage: Usage
+  commit(tokens: number, countRequest?: boolean): void
+  release(): void
+}
 
 const TTL = { expirationTtl: 60 * 60 * 48 }
 
@@ -249,10 +253,11 @@ export const QUESTION_SEARCH_UNITS = MAX_SUBJECTS
  * this minute. The daily caps alone let a burst of questions put several hundred searches a minute on D1 (it holds about
  * 1.6 a second) while /search, /api/search/* and the agent access were held to the ceiling. Over it: 503 {error: "busy"}
  * with Retry-After and nothing taken of the minute; the AI box says "AI is unavailable right now. Try again in a moment."
- * (public/ai.js errorText), the guides their "Try again" line. The caller gives its ticket back. null = go on.
+ * (public/ai.js errorText), the guides their "Try again" line. The caller gives its ticket back. null = go on. `units`:
+ * a question that may run more searches takes as many (the agent's searches for its subjects: agent.ts).
  */
-export async function questionGate(c: C): Promise<Response | null> {
-  const g = await strictGate((c.env as { USERS?: D1Database }).USERS, c.env as never, { ip: '', cls: 'search', visitor: false, site: true, units: QUESTION_SEARCH_UNITS })
+export async function questionGate(c: C, units = QUESTION_SEARCH_UNITS): Promise<Response | null> {
+  const g = await strictGate((c.env as { USERS?: D1Database }).USERS, c.env as never, { ip: '', cls: 'search', visitor: false, site: true, units })
   if (g.ok || g.scope !== 'site') return null
   console.log(JSON.stringify({ evt: 'rate', cls: 'question', scope: 'site' }))
   c.header('Retry-After', String(g.retryAfterS))

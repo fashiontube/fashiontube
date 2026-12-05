@@ -1,8 +1,9 @@
 // Checks for public/ai-limit.js: what the browser keeps when the free AI answers run out, the "left" notice, the card's
 // strings in every language, and reading the search page's cards (no framework). Run: node --test src/ai/limit.test.mjs
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { LANGS } from '../i18n/langs.ts'
-import { activeLimit, knownLimit, LIMIT_KEY, LIMIT_S, limitFromReply, IP_RECHECK_MS, lt, noteReply, pruneStore, resetWords, searchHref, searchPageCards, SITE_RECHECK_MS, usageKind } from '../../public/ai-limit.js'
+import { activeLimit, agentsOn, knownLimit, LIMIT_KEY, LIMIT_S, limitFromReply, IP_RECHECK_MS, lt, noteReply, pruneStore, resetWords, searchHref, searchPageCards, SITE_RECHECK_MS, usageKind } from '../../public/ai-limit.js'
 
 let n = 0
 const test = (name, fn) => {
@@ -226,6 +227,36 @@ test('searchHref: the same query the search page reads (trimmed, at most 200 cha
   assert.equal(searchHref('  how do I style a trench coat? '), '/search?q=how%20do%20I%20style%20a%20trench%20coat%3F')
   assert.equal(searchHref('x'.repeat(300)), `/search?q=${'x'.repeat(200)}`)
   assert.equal(searchHref('羊绒 & co'), `/search?q=${encodeURIComponent('羊绒 & co')}`)
+})
+
+test('"Use FashionTube in your own AI" only while the agent access is on: the page says off with body[data-agents]', () => {
+  const had = Object.hasOwn(globalThis, 'document')
+  const before = globalThis.document
+  try {
+    assert.equal(agentsOn(), true, 'no document: on (the card as before)')
+    globalThis.document = { body: { dataset: {} } }
+    assert.equal(agentsOn(), true, 'a page kept from before the switch: on')
+    globalThis.document = { body: { dataset: { agents: 'off' } } }
+    assert.equal(agentsOn(), false)
+  } finally {
+    if (had) globalThis.document = before
+    else delete globalThis.document
+  }
+})
+
+test('a 429 that is not the day\'s limit (too many requests a minute, "rate_limited"): nothing kept, no card, the answer says so', () => {
+  // nothing is kept for it (the card and the ask boxes' "used up" come only from {error: "limit"})
+  assert.equal(limitFromReply(429, { error: 'rate_limited', scope: 'heavy', retry_after_s: 60, message: 'Too many tries. Try again in 1 minute.' }, 'agent', NOW), null)
+  // ai.js (a page script: read, not run): the line is the server's own ("Too many tries. Try again in 1 minute." in the
+  // reader's language, lib/rate.ts), not "Something went wrong"; the answer's state is "error", not "limit"
+  const ai = readFileSync(new URL('../../public/ai.js', import.meta.url), 'utf8')
+  const errorText = ai.slice(ai.indexOf('function errorText('), ai.indexOf('function usageText('))
+  assert.match(errorText, /if \(res\.status === 429\) return typeof d\.message === 'string' && d\.message \? d\.message : tr\('error'\)/)
+  assert.ok(errorText.indexOf("d.error === 'limit'") < errorText.indexOf('if (res.status === 429) return'), 'the day\'s limit first')
+  assert.doesNotMatch(ai, /res\??\.status === 429 \? 'limit'/, 'no state "limit" from the status alone')
+  assert.match(ai, /setState\(lim \? 'limit' : 'error', errorText\(res, 'translate', 'alt_translate'\)\)/)
+  const rate = readFileSync(new URL('../lib/rate.ts', import.meta.url), 'utf8') + readFileSync(new URL('../index.tsx', import.meta.url), 'utf8')
+  assert.match(rate, /error: 'rate_limited', scope: cls, retry_after_s: RATE_PERIOD_S, message/)
 })
 
 console.log(`${n} checks passed`)

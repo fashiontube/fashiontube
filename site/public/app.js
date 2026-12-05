@@ -2,7 +2,8 @@
 // and the v2 shell (rail toggle, sheets, horizontal scrollers, iOS large-title collapse, scroll-edge hairline).
 import { state } from './state.js'
 import { relTime, t, uiLang } from './i18n.js'
-import './beacon.js' // anonymous click statistics (search results, entity pages, tag chips); see /privacy
+import { track as beaconTrack } from './beacon.js' // anonymous click statistics (search results, entity pages, tag chips, the AI's entrances); see /privacy
+import { initRing, LOOK_KEY, pickLook } from './ask-ring.js' // the ring around the round Ask button (AI_FLOAT_RING)
 
 // ---------------------------------------------------------------- watch later buttons
 function paintLater(root = document) {
@@ -201,6 +202,19 @@ railToggle?.addEventListener('click', () => {
 railScrim?.addEventListener('click', () => setDrawer(false))
 wide.addEventListener('change', () => setDrawer(false))
 paintRailToggle()
+
+// ---------------------------------------------------------------- the Home Screen app's back button (layout.tsx Header)
+// Back in history when the visitor came from one of our pages (as the Shorts page's ‹ does), else the link goes home.
+document.querySelector('[data-back]')?.addEventListener('click', (e) => {
+  try {
+    if (document.referrer && new URL(document.referrer).origin === location.origin && history.length > 1) {
+      e.preventDefault()
+      history.back()
+    }
+  } catch {
+    /* follow the link home */
+  }
+})
 
 // ---------------------------------------------------------------- horizontal scrollers (chips row, shelf)
 for (const box of document.querySelectorAll('[data-scroll]')) {
@@ -679,7 +693,7 @@ addEventListener('pagereveal', quietTransition)
 // Here the press shows once the finger has rested PRESS_MS (on the tab bar, which never
 // scrolls, at once; a quick tap shows it briefly when the finger lifts) and ends when the finger moves, lifts or
 // anything scrolls.
-const PRESS_SEL = '.card, .short-card, .btn, .chip, .tile, .tabbar__item, .segmented__item, .later-btn--label, .player__play'
+const PRESS_SEL = '.card, .short-card, .btn, .chip, .tile, .tabbar__item, .segmented__item, .later-btn--label, .player__play, .ask-fab'
 const PRESS_MS = 80
 let press = null
 function pressEnd() {
@@ -715,3 +729,189 @@ document.addEventListener(
 document.addEventListener('touchcancel', pressEnd, { passive: true })
 document.addEventListener('scroll', pressEnd, { capture: true, passive: true })
 addEventListener('pageshow', pressEnd)
+
+// ---------------------------------------------------------------- the AI's entrances (src/ai/entry.ts)
+// The switches AI_COMPANION and AI_FLOAT under "preview": the watch page's companion and the round Ask button show only
+// in a browser that opened a page with ?ai_preview=1 (a cookie for 30 days, which the server never reads; ?ai_preview=0
+// clears it). Pages are edge-cached and the same for everyone, so the switch is applied here: under "preview" the
+// markup has both the companion (hidden) and the old "Ask about this video" box (data-ai-fallback), and this keeps one.
+// At the end of the module: it runs once everything above is defined.
+const PREVIEW = 'ai_preview'
+{
+  const u = new URL(location.href)
+  const v = u.searchParams.get(PREVIEW)
+  if (v === '1' || v === '0') {
+    const secure = location.protocol === 'https:' ? '; Secure' : ''
+    document.cookie = v === '1' ? `${PREVIEW}=1; path=/; max-age=2592000; SameSite=Lax${secure}` : `${PREVIEW}=; path=/; max-age=0; SameSite=Lax${secure}`
+    u.searchParams.delete(PREVIEW)
+    history.replaceState(history.state, '', u.pathname + u.search + u.hash)
+  }
+}
+const previewOn = document.cookie.split(/;\s*/).includes(`${PREVIEW}=1`)
+const gateOpen = (el) => el.dataset.aiGate === 'on' || (el.dataset.aiGate === 'preview' && previewOn)
+// The ring's look for a browser in the preview: ?ring=a|b|c, kept for the tab (session storage), taken out of the address
+// like ?ai_preview. Everyone else gets the default look (ask-ring.js DEFAULT_LOOK).
+const ringLook = (() => {
+  const u = new URL(location.href)
+  const v = u.searchParams.get('ring')
+  let kept = null
+  try {
+    kept = sessionStorage.getItem(LOOK_KEY)
+    if (previewOn && v && pickLook(v, null, true) === v) sessionStorage.setItem(LOOK_KEY, v)
+  } catch {
+    /* storage blocked: the look holds for this page */
+  }
+  if (v && /^[abc]$/.test(v)) {
+    u.searchParams.delete('ring')
+    history.replaceState(history.state, '', u.pathname + u.search + u.hash)
+  }
+  return pickLook(v, kept, previewOn)
+})()
+for (const el of document.querySelectorAll('[data-companion][data-ai-gate="preview"]')) el.hidden = !previewOn
+// the companion is on for this browser: the old box goes (ai.js then sets up the companion instead)
+if (document.querySelector('[data-companion]:not([hidden])')) document.querySelectorAll('[data-ai-fallback]').forEach((el) => el.remove())
+
+/** Entrances are counted on watch pages only where the video is known not to be made for kids (watch-data.track). */
+const entryCounts = () => {
+  if (document.body.dataset.page !== 'watch') return true
+  try {
+    return JSON.parse(document.getElementById('watch-data')?.textContent || '{}').track === true
+  } catch {
+    return false
+  }
+}
+
+// The page's own questions in its flow (AI_PAGE_ASK / AI_HOME_ASK; views/components.tsx PageAskRow, page-ask.js): under
+// "preview" only for this browser. Where the row shows, a name page's old "Ask about" menu goes (data-page-ask-fallback);
+// page-ask.js answers a tap in place (without it the questions are links to /ask).
+for (const el of document.querySelectorAll('[data-page-ask][data-ai-gate="preview"]')) el.hidden = !previewOn
+const pageAskRow = document.querySelector('[data-page-ask]:not([hidden])')
+let pageAsk = null
+if (pageAskRow) {
+  document.querySelectorAll('[data-page-ask-fallback]').forEach((el) => el.remove())
+  import('./page-ask.js').then(
+    (m) => (pageAsk = m.initPageAsk(pageAskRow, { counts: entryCounts() })),
+    () => {},
+  )
+}
+
+// The round Ask button (app.css .ask-fab; layout.tsx AskFloat). It steps aside while a text field has focus (the phone's
+// keyboard is up, and the field is where the question goes), while its own sheet is open on a touch screen, and on a
+// watch page while the player, the subtitle strip or the companion's open answer is under it. The sheet's code
+// (/ask-sheet.js, with /ai.js) loads on the first tap, or a moment before it when a pointer or a finger reaches the
+// button. The ring around it (AI_FLOAT_RING, ask-ring.js) is started here when its switch is on for this browser.
+const fab = document.querySelector('[data-ask-fab]')
+if (fab && gateOpen(fab)) {
+  document.body.classList.add('has-fab')
+  fab.hidden = false
+  let ctx = {}
+  try {
+    ctx = JSON.parse(document.getElementById('ask-ctx')?.textContent || '{}')
+  } catch {
+    /* the page's questions are missing: the sheet still has the field */
+  }
+  const kind = ctx.kind || 'page'
+  let ring = null
+  const away = new Set()
+  const paintFab = () => {
+    const off = away.size > 0
+    fab.classList.toggle('is-away', off)
+    fab.inert = off
+    ring?.away(off)
+  }
+  const step = (why, on) => {
+    if (on === away.has(why)) return
+    if (on) away.add(why)
+    else away.delete(why)
+    paintFab()
+  }
+  document.addEventListener('focusin', (e) => step('typing', !!isTyping(e.target)))
+  document.addEventListener('focusout', () => setTimeout(() => step('typing', !!isTyping(document.activeElement)), 0))
+  // a sheet from the bottom covers the corner; the small panel of a pointer stands above the button, which stays as its anchor
+  document.addEventListener('ft:ask-sheet', (e) => step('sheet', !!e.detail?.open && matchMedia('(pointer: coarse)').matches))
+  // on a watch page the button never covers the player or its subtitle strip (an unfolded phone on its side: they fill
+  // the first screen, and the strip's language picker sits in the button's corner), nor the companion's answer while it
+  // is under it (12-01: before, it stepped aside while the answer was open anywhere; now it stays where the answer is
+  // elsewhere, so its ring can show the answer being written); it comes back once they scroll on
+  if (document.body.dataset.page === 'watch') {
+    let raf = 0
+    const over = () => {
+      raf = 0
+      const f = fab.getBoundingClientRect()
+      const parts = document.querySelectorAll('.player, .sub-strip, .companion__panel:not([hidden])')
+      step('stage', [...parts].some((p) => {
+        const r = p.getBoundingClientRect()
+        return r.width > 0 && r.height > 0 && r.bottom > f.top - 8 && r.top < f.bottom + 8 && r.right > f.left - 8 && r.left < f.right + 8
+      }))
+    }
+    const queue = () => raf || (raf = requestAnimationFrame(over))
+    addEventListener('scroll', queue, { passive: true })
+    addEventListener('resize', queue, { passive: true })
+    // the answer opens or closes, and grows while it is written
+    document.addEventListener('ft:companion', queue)
+    document.addEventListener('ft:ai-answer', queue)
+    over()
+  }
+  // a card's buttons under the button where the scroll stops (app.css .is-over-action: the glass turns nearly opaque, so
+  // the card's watch-later clock does not show through as part of it): a few hit tests once the page is still
+  if (matchMedia('(pointer: coarse)').matches) {
+    let overTimer = 0
+    const overAction = () => {
+      const r = fab.getBoundingClientRect()
+      if (!r.width || fab.classList.contains('is-away')) return
+      const cx = r.left + r.width / 2
+      const cy = r.top + r.height / 2
+      const k = r.width * 0.34
+      const under = [[0, 0], [k, 0], [-k, 0], [0, k], [0, -k]].some(([dx, dy]) =>
+        document.elementsFromPoint(cx + dx, cy + dy).some((el) => !fab.contains(el) && el.closest?.('.later-btn, .card button, .short-card button')),
+      )
+      fab.classList.toggle('is-over-action', under)
+    }
+    addEventListener('scroll', () => (clearTimeout(overTimer), (overTimer = setTimeout(overAction, 140))), { passive: true })
+    addEventListener('resize', () => (clearTimeout(overTimer), (overTimer = setTimeout(overAction, 140))), { passive: true })
+    if (document.readyState === 'complete') overAction()
+    else addEventListener('load', overAction, { once: true })
+  }
+  let sheet = null
+  const loadSheet = () => (sheet ||= import('./ask-sheet.js').catch((err) => ((sheet = null), Promise.reject(err))))
+  for (const ev of ['pointerenter', 'touchstart', 'focus']) fab.addEventListener(ev, () => loadSheet().catch(() => {}), { once: true, passive: true })
+  /** The companion answers on a watch page where it is shown: the button (and the ring's label) call it there. */
+  const companionShown = () => kind === 'watch' && !!document.querySelector('[data-companion]:not([hidden])')
+  const openSheet = async (o = {}) => {
+    try {
+      ;(await loadSheet()).openAsk(fab, ctx, { counts: entryCounts(), ...o })
+    } catch {
+      location.href = o.ask ? `/ask?q=${encodeURIComponent(o.ask)}` : '/ask' // the sheet could not load (offline, an old cached page)
+    }
+  }
+  fab.addEventListener('click', () => {
+    if (entryCounts()) beaconTrack({ t: 'a', k: `fo:${kind}` })
+    // an answer to one of the page's own questions, finished out of view (the ring's dot): the button brings it back
+    if (fab.dataset.unread === 'page' && pageAsk?.reveal()) return
+    // a watch page with its companion on screen: the button calls the companion instead of a sheet
+    if (companionShown()) return document.dispatchEvent(new CustomEvent('ft:companion-call'))
+    openSheet()
+  })
+  // the ring: "1" for everyone, "preview" for a browser in the preview (ask-ring.js: what it does, what it keeps)
+  const rg = fab.dataset.ringGate
+  if (rg === 'on' || (rg === 'preview' && previewOn)) {
+    ring = initRing(fab, document.querySelector('[data-ask-peek]'), {
+      ctx,
+      look: ringLook,
+      reduceMotion,
+      isTyping,
+      // the browser's note that it is signed in (account.js HINT_KEY; read here, the module is loaded on its own)
+      signedIn: (() => {
+        try {
+          return typeof JSON.parse(localStorage.getItem('ft:acct:v1') || 'null')?.uid === 'string'
+        } catch {
+          return false
+        }
+      })(),
+      track: (k) => entryCounts() && beaconTrack({ t: 'a', k: `${k}:${kind}` }),
+      // the label's question, asked: in the companion where it answers on this page, else in the sheet
+      ask: (q) => (companionShown() ? document.dispatchEvent(new CustomEvent('ft:companion-call', { detail: { q } })) : openSheet({ ask: q })),
+    })
+    paintFab()
+  }
+}

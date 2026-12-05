@@ -73,6 +73,8 @@ export const THUMB_SIZES = {
   compact: '(max-width: 767.98px) 100vw, 168px',
   /** .tiles: two across on phones; minmax(220px, 1fr) from 768 px, at most 338 px (280 beside the full rail) */
   tiles: '(max-width: 767.98px) calc(50vw - 22px), (max-width: 1279.98px) 340px, 280px',
+  /** .tiles--row (the home name shelves): as wide as .tiles, 2.3 across on phones */
+  row: '(max-width: 767.98px) 45vw, (max-width: 1279.98px) 340px, 300px',
 } as const
 export type ThumbSizes = keyof typeof THUMB_SIZES
 

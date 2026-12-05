@@ -1,6 +1,7 @@
 import type { Child } from 'hono/jsx'
 import type { Lang, T } from '../i18n'
 import type { Channel, Entity, TierStat, VideoCard, VideoEntity } from '../lib/db'
+import type { NameCard } from '../lib/home-names'
 import { avatarSrc, codeName, compact, duration, MAX_PAGE, relTime, thumb, thumbHi, thumbSet, thumbShort, THUMB_SIZES, type ThumbSizes, TIERS } from '../lib/format'
 
 export type V = { lang: Lang; t: T }
@@ -450,6 +451,59 @@ export const TierTiles = ({ covers, counts, t }: { covers: Record<string, string
   </div>
 )
 
+/** Names of these types are stored in lower case ("quiet luxury", "trench coat"); a tile starts them with a capital. */
+const LOWER_TYPES = new Set(['style', 'era', 'item', 'material', 'technique'])
+export const tileName = (e: Pick<NameCard, 'type' | 'name'>) => (LOWER_TYPES.has(e.type) ? e.name.charAt(0).toUpperCase() + e.name.slice(1) : e.name)
+
+/** One name tile: the browse tiles' anatomy (a cover from one of the name's videos, the name, "14,254 videos"). `kind`:
+ *  the count line says what the name is (the home topics shelf mixes seasons, styles and eras). A tile without a cover
+ *  (the index pages, lib/name-index.ts) keeps the picture's place with the name's first letter. */
+export const NameTile = ({ e, lang, t, kind = false, sizes = 'row', eager = false }: V & { e: NameCard; kind?: boolean; sizes?: ThumbSizes; eager?: boolean }) => (
+  <a class="tile tile--name" href={`/e/${encodeURIComponent(e.slug)}`}>
+    {e.cover ? (
+      <span class="tile__img">
+        <img src={thumbHi(e.cover)} srcset={thumbSet(e.cover)} sizes={THUMB_SIZES[sizes]} alt="" loading={eager ? 'eager' : 'lazy'} decoding="async" width="1280" height="720" />
+      </span>
+    ) : (
+      <span class="tile__img tile__img--none" aria-hidden="true">
+        {Array.from(tileName(e))[0]}
+      </span>
+    )}
+    <span class="tile__text">
+      <span class="tile__name" dir="auto">
+        {tileName(e)}
+      </span>
+      <span class="tile__count">
+        {kind && `${t(`entity.${e.type}`)} · `}
+        {t('entity.videos', { n: e.count.toLocaleString(lang) })}
+      </span>
+    </span>
+  </a>
+)
+
+/** A home name shelf (lib/home-names.ts): name tiles in one row that scrolls sideways, like the Shorts row. `kind`: the
+ *  topics shelf mixes seasons, styles and eras, so its tiles say which. */
+export const NameTiles = ({ names, lang, t, kind = false }: V & { names: NameCard[]; kind?: boolean }) => (
+  <div class="scroller scroller--tiles" data-scroll>
+    <ScrollArrow dir={-1} t={t} />
+    <div class="tiles tiles--row" data-scroll-track>
+      {names.map((e) => (
+        <NameTile e={e} lang={lang} t={t} kind={kind} />
+      ))}
+    </div>
+    <ScrollArrow dir={1} t={t} />
+  </div>
+)
+
+/** A name index page's tiles (lib/name-index.ts): the browse tiles' grid. The first row's pictures load at once. */
+export const NameGrid = ({ names, lang, t }: V & { names: NameCard[] }) => (
+  <div class="tiles tiles--names" data-nav-list>
+    {names.map((e, i) => (
+      <NameTile e={e} lang={lang} t={t} sizes="tiles" eager={i < 6} />
+    ))}
+  </div>
+)
+
 /** /browse: every tier as a row (letter badge, name, channels · videos), A → Z. */
 export const TierList = ({ stats, lang, t }: V & { stats: Record<string, TierStat> }) => (
   <ul class="tier-list" data-nav-list>
@@ -696,6 +750,30 @@ export const AskRow = ({ asks, t, inline = false }: { asks: string[]; t: T; inli
         ))}
       </div>
     </div>
+  ) : null
+
+/** The page's own questions in its flow (2026-12-04; src/ai/entry.ts, AI_PAGE_ASK / AI_HOME_ASK): the same three
+ *  questions as the round Ask button's sheet, drawn as the search page's Ask chips under a label that names the
+ *  subject. Each is a link to /ask?q= (works without JavaScript); public/page-ask.js answers it in place, in a panel
+ *  under the row (the companion's: the question, a close button, the answer). Under "preview" the row is in the markup
+ *  but hidden, and app.js shows it to a browser with the preview cookie. kind = the counters' kind of page. */
+export const PageAskRow = ({ kind, label, qs, gate, t }: { kind: string; label: string; qs: { id: string; q: string }[]; gate: 'on' | 'preview'; t: T }) =>
+  qs.length ? (
+    <section class="page-ask" data-page-ask={kind} data-ai-gate={gate} data-close={t('nav.close')} hidden={gate === 'preview'} aria-labelledby="page-ask-label">
+      <div class="ask-row">
+        <h2 class="ask-row__label" id="page-ask-label">
+          <AiSpark size={16} />
+          {label}
+        </h2>
+        <div class="ask-row__chips page-ask__qs">
+          {qs.map((x) => (
+            <a class="ask-chip page-ask__q" href={`/ask?q=${encodeURIComponent(x.q)}`} data-q={x.q} data-qid={x.id}>
+              {x.q}
+            </a>
+          ))}
+        </div>
+      </div>
+    </section>
   ) : null
 
 export type GuideShape = 'path' | 'board' | 'syllabus' | 'list'

@@ -424,12 +424,12 @@ const MAX_ASSISTANT_CHARS = 1500
 type Msg = { role: 'user' | 'assistant'; content: string }
 
 /**
- * Trim, drop leading assistant turns, keep the last MAX_HISTORY + the question. Two user turns in a row mean the first
+ * Trim, drop leading assistant turns, keep the last `max` messages (MAX_HISTORY) + the question. Two user turns in a row mean the first
  * one was never answered (the page closed mid-answer, or it failed): it is dropped, never merged into the next question
  * (11-15: /ask?q=B opened while A was still unanswered in the tab answered A and B as one). Consecutive assistant turns
  * are merged.
  */
-export function normalizeMessages(raw: Msg[]): Msg[] {
+export function normalizeMessages(raw: Msg[], max = MAX_HISTORY): Msg[] {
   const out: Msg[] = []
   for (const m of raw) {
     // web marks refer to the sources of that earlier answer, which the model no longer sees
@@ -443,7 +443,7 @@ export function normalizeMessages(raw: Msg[]): Msg[] {
       else prev.content = `${prev.content}\n\n${content}`.slice(0, MAX_ASSISTANT_CHARS)
     } else out.push({ role: m.role, content })
   }
-  let tail = out.slice(-(MAX_HISTORY + 1))
+  let tail = out.slice(-(Math.max(0, Math.floor(max)) + 1))
   while (tail.length && tail[0].role !== 'user') tail = tail.slice(1)
   return tail
 }

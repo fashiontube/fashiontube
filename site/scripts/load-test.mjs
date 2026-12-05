@@ -75,9 +75,16 @@ const KINDS = {
   search_new: () => `/search?q=${encodeURIComponent(pick(entSmall).replace(/-/g, ' '))}`,
   home: () => '/',
   shorts_feed: () => '/shorts',
+  // the name index pages (src/lib/name-index.ts): one KV value each, no D1 beyond the layout's meta row; a chip and a page
+  names: () => {
+    const [index, kinds] = pick([['houses', ['', 'beauty', 'shoes', 'watches', 'other']], ['designers', ['']], ['seasons', ['', 'style', 'era', 'item', 'material', 'technique']]])
+    const kind = pick(kinds)
+    const n = 1 + Math.floor(Math.random() * 8)
+    return `/names/${index}${qs(kind && `kind=${kind}`, n > 1 ? `page=${n}` : '')}`
+  },
 }
 // roughly what a visitor wave does: lands on home, opens videos, a house or a name, searches
-const MIX = [['video', 40], ['entity_small', 14], ['entity_big', 10], ['channel', 10], ['search', 12], ['home', 6], ['short', 4], ['shorts_feed', 4]]
+const MIX = [['video', 40], ['entity_small', 14], ['entity_big', 10], ['channel', 10], ['search', 12], ['home', 6], ['short', 4], ['shorts_feed', 4], ['names', 4]]
 const mixPick = () => {
   let r = Math.random() * MIX.reduce((s, [, w]) => s + w, 0)
   for (const [k, w] of MIX) if ((r -= w) < 0) return k

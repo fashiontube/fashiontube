@@ -30,8 +30,8 @@ Limits on 2026-11-22: 30 tool calls a minute and 3,000 a day per IP address, 20,
 - [Home](https://fashiontube.org/): shelves by what the video is (runway, interviews, craft, history and documentaries, beauty, red carpet) and the latest from featured channels
 - [Search](https://fashiontube.org/search?q=margiela+tabi): by keyword and by meaning, at /search?q=<words>
 - [Ask](https://fashiontube.org/ask): the fashion expert on the site; its answers cite the videos they draw on
-- [Browse the 26 tiers](https://fashiontube.org/browse): every channel sits in one tier (criticism, fashion history, craft and pattern, magazines, runway, luxury houses, museums and archives, schools, documentaries …)
-- [Runway](https://fashiontube.org/t/P): the runway tier; any tier is at /t/<letter>
+- [Channels by category](https://fashiontube.org/browse): every channel sits in one of 26 categories, A to Z (criticism, fashion history, craft and pattern, magazines, runway, luxury houses, museums and archives, schools, documentaries …); the tools call a category a tier
+- [Runway](https://fashiontube.org/t/P): the runway category; any category is at /t/<letter>
 - [Names](https://fashiontube.org/e/chanel): one page per house, designer, person, season, event, item, technique or style, at /e/<slug>
 - [Guides](https://fashiontube.org/guides): ordered watch lists for a question (learning paths, season boards, syllabi)
 - [Shorts](https://fashiontube.org/shorts)
@@ -42,3 +42,4 @@ Limits on 2026-11-22: 30 tool calls a minute and 3,000 a day per IP address, 20,
 - [About](https://fashiontube.org/about): how the channels are chosen, how videos play, what is free
 - [Privacy](https://fashiontube.org/privacy)
 - [Terms](https://fashiontube.org/terms)
+- [Source](https://github.com/fashiontube/fashiontube): the channel list, the standard, the labeling rules and the code

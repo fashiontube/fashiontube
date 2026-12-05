@@ -22,8 +22,9 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
 
-  // public/ is served before the Worker runs when a file matches (/app.css, /app.js …).
-  "assets": { "directory": "./public", "binding": "ASSETS" },
+  // public/ is served before the Worker runs when a file matches (/app.css, /app.js …), except /llms.txt: the Worker
+  // sends it as it is, or without the agent access while AGENT_ACCESS is off (src/access/llms.ts).
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/llms.txt"] },
 
   "d1_databases": [
     {
@@ -67,7 +68,7 @@
   "ai": { "binding": "AI" },
 
   // Vectorize = semantic + hybrid retrieval for the agent, the /search page (src/ai/vector.ts, search.ts), /guides and
-  // /api/related2/:id. One index per embedding profile (src/ai/embed-model.ts; AI_EMBED_WRITE / AI_EMBED_READ below):
+  // the agent's recommendations. One index per embedding profile (src/ai/embed-model.ts; AI_EMBED_WRITE / AI_EMBED_READ below):
   //   VEC_G256    fashiontube-videos-g256  profile g256: @cf/google/embeddinggemma-2 at 256 dims, cosine (chosen 11-15,
   //                                        docs/embed-bench-2026-11-15.md).
   //   VEC_SHORTS  fashiontube-shorts-g256  Shorts, profile g256 only (src/ai/shorts-index.ts).
@@ -122,19 +123,16 @@
     "AI_MODEL": "deepseek-chat",
 
     // Daily caps, reset at midnight America/New_York. Per IP (IPv6 per /64) and global, per endpoint.
-    // Only model calls count: cached translations/summaries and label summaries are free.
+    // Only model calls count: cached translations are free.
     // Translations (11-21: lowered from 20 / 200; one long translation is 25k-100k tokens) also have their own token
     // budget, AI_TRANSLATE_DAILY_TOKEN_BUDGET below, so they can never empty the day's answers.
     "AI_LIMIT_TRANSLATE_IP": "3",
     "AI_LIMIT_TRANSLATE_GLOBAL": "10",
     "AI_LIMIT_ASK_VIDEO_IP": "5", // 5 AI questions per person per day (was 30)
     "AI_LIMIT_ASK_VIDEO_GLOBAL": "1000",
-    "AI_LIMIT_ASK_IP": "5", // was 30
-    "AI_LIMIT_ASK_GLOBAL": "1000",
-    "AI_LIMIT_SUMMARY_IP": "100",
-    "AI_LIMIT_SUMMARY_GLOBAL": "3000",
-    // The agent (POST /api/agent, the /ask chat): one request = up to 4 model calls (3 lookups + answer).
-    // POST /api/ask is the same agent and keeps its AI_LIMIT_ASK_* caps. Cached single questions are free.
+    // The agent (POST /api/agent, the /ask chat): one request = up to 4 model calls (3 lookups + answer). Cached single
+    // questions are free. (POST /api/ask and GET /api/summary/:id, with their AI_LIMIT_ASK_* and AI_LIMIT_SUMMARY_* caps,
+    // were removed on 2026-12-05: no page used them, and /api/ask gave 5 more free answers a day beside these.)
     "AI_LIMIT_AGENT_IP": "5", // 5 per person per day
     "AI_LIMIT_AGENT_GLOBAL": "2000",
     // Retrieval: auto = Vectorize hybrid when the read profile's index + AI are bound (not on the localhost mock); off = FTS only.
@@ -227,6 +225,11 @@
     // sitemaps/) after the daily update's own work, at most 20,002 rows read a run, a new pass at most once a day
     // (about 1.5M rows a pass). "0" = the cron builds nothing (the files already built are still served).
     "SITEMAP_ENABLED": "1",
+    // Name index pages /names/houses, /names/designers, /names/seasons (src/lib/name-index.ts; README, Name index pages):
+    // the same cron, after the sitemap, computes their tiles into KV (RL, names:idx:v1:*), at most 24,000 rows read a
+    // run, a new pass at most once a day (31 runs, 0.72M rows a pass on the local copy). "0" = the cron computes nothing (the
+    // values already stored are still served).
+    "NAME_INDEX_ENABLED": "1",
 
     // The watch page before playback (since 11-27): the video's own picture and our play button; YouTube's player
     // is made only when the visitor presses it (or uses anything that needs it: a timestamp, the transcript, Space).
@@ -234,10 +237,36 @@
     // served). iPhone and iPad alone: POSTER_IOS in public/watch.js.
     "PLAYER_POSTER": "1",
 
+    // The AI's entrances beyond the header's box (src/ai/entry.ts; README, AI entrances): the watch page's ready
+    // questions about the video (AI_COMPANION, which replaces "Ask about this video") and the round Ask button on every
+    // page (AI_FLOAT). "1" on, "0" off, "preview" = only in a browser that opened any page once with ?ai_preview=1
+    // (?ai_preview=0 ends it). A tap that is not answered from the cache is an ordinary free answer (the visitor's 5 a
+    // day, AI_DAILY_TOKEN_BUDGET, Turnstile, RATE_SEARCH_SITE_PER_MIN): no bill beyond those caps.
+    "AI_COMPANION": "1", // "preview" = only a browser that opened ?ai_preview=1 sees it; "0" = off (opened to everyone 2026-11-30)
+    "AI_FLOAT": "1",
+    // The ring around the round Ask button (12-01; public/ask-ring.js, docs/DESIGN.md): it breathes, notices the page (one
+    // ready question slides out beside the button, at most once per subject a session), turns a little with the scroll,
+    // flows faster while an answer is written. No request, no model call, nothing stored beyond the tab's session
+    // storage. "1" on, "0" the plain button, "preview" = only a browser that opened ?ai_preview=1. Everyone gets look a,
+    // the hairline (chosen 2026-12-04); a browser with the preview cookie can still try ?ring=b (the halo)
+    // or ?ring=c (the orbit).
+    "AI_FLOAT_RING": "1", // on for everyone 2026-12-04 (preview from 12-01)
+    // The page's own questions in its flow (12-04; public/page-ask.js): the round button's three questions as Ask chips
+    // where the question arises, answered in place under them. AI_PAGE_ASK: in the head of a name, channel or
+    // channel-category page (on a name page they replace the "Ask about" menu); AI_HOME_ASK: under the home page's line
+    // about the site. Same values and the same caps as above (ready questions are kept 24 h and free on a hit).
+    // Counted as ps:/pq: entrance totals.
+    "AI_PAGE_ASK": "1",
+    "AI_HOME_ASK": "1",
+
     // Agent access (src/access/; README, Agent access): the MCP server at /mcp, the JSON API at /api/v1 and the /agents
     // page. No model call (the connecting agent reasons); search by meaning shares the query-embedding cap above
-    // (SEARCH_VECTOR_DAILY_MAX). Off by default: anything but "1" = those routes answer 404.
-    "AGENT_ACCESS": "1", // on since 2026-11-17
+    // (SEARCH_VECTOR_DAILY_MAX). Off by default: anything but "1" = /mcp and /api/v1 answer 404, /agents says the access
+    // is paused, and every page that offers it leaves it out: About, Terms, the AI-limit card, llms.txt (README, Agent
+    // access). "1" restores every one of them.
+    // Off since 2026-12-05 (on from 2026-11-17) until YouTube's API compliance audit approves it: YouTube API Services
+    // Developer Policies III.I.15, an API client must not offer an API service that gives access to YouTube API data.
+    "AGENT_ACCESS": "0",
     // Tool calls (MCP tools/call and /api/v1 requests; tools/list, initialize and the OpenAPI file are free). Over a cap:
     // 429 with Retry-After. KV per call: ~2 reads + 1 write (the per-IP counter), counters batched per isolate.
     "AGENT_LIMIT_IP_DAY": "3000", // per IP (IPv6 per /64) per ET day; hosted clients (Claude, ChatGPT) call from a few shared addresses

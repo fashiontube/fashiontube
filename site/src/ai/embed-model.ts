@@ -4,7 +4,7 @@
 // vars pick them (wrangler.jsonc):
 //   AI_EMBED_WRITE  the profile the embedding job writes with, into that profile's index
 //   AI_EMBED_READ   the profile every query uses: /search, /api/search/semantic, the agent's retrieval, /guides,
-//                   /api/related2, the Shorts index (g256 only, shorts-index.ts) and the admin debug routes
+//                   the Shorts index (g256 only, shorts-index.ts) and the admin debug routes
 //                   (POST /admin/search-debug may name another profile with &profile=)
 // Both default to g256 (unset, empty or unknown = g256), the one profile today. Until 2026-11-26 the default was q256,
 // whose index was deleted on 11-23, so an unset or mistyped AI_EMBED_READ silently meant keyword-only search.

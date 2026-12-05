@@ -1,7 +1,8 @@
 // FashionTube AI endpoints, mounted from index.tsx with app.route('/', aiRouter(render)).
 //   POST /api/translate    {video_id, lang}            -> {video_id, lang, from, source, lines:[{s,d,t}]}
-//   GET  /api/summary/:id  ?lang=                      -> {video_id, lang, summary, source:"label"|"generated"|"cached"}
-//   POST /api/ask-video    {video_id, question, lang}  -> {answer, cites:[{t_ms,ref,label,text,i}], grounded}
+//   POST /api/ask-video    {video_id, question, lang, ready?, stream?}  -> {answer, cites:[{t_ms,ref,label,text,i}], grounded,
+//                          cached?} (ready = one of the page's ready questions: kept and free once checked, entry.ts;
+//                          stream = {t:"delta", text} events, then {t:"done", …})
 //   POST /api/agent        {messages:[{role,content}], lang, profile?, stream?}
 //                          -> v5 {v:5, lang, answer, headline, body, blocks?:[Block], next:[q], kind:"answer"|"watch"|"path"|"brief",
 //                              library:{hits:[{term, videos}], misses:[term]},
@@ -25,9 +26,6 @@
 //                          · {t:"error", error}. Unknown events and fields are ignored by
 //                          clients. Errors before any work (400/403/413/429/503) stay JSON, as on /api/lab.
 //                          Without a stream the JSON has the web marks [w:A] removed from `answer` (old clients).
-//   POST /api/ask          {question, lang}            -> {answer, videos:[{video_id,title,channel,thumbnail}], cited, keywords, steps}
-//                          (thin wrapper: the agent with one user message; limits AI_LIMIT_ASK_*)
-//   GET  /api/related2/:id                             -> {videos: VideoCard[], source: "vector"|"overlap"}
 //   POST /admin/embed      ?n=500[&dry=1]  bearer ADMIN_TOKEN -> embedding job report (embed.ts; the write profile,
 //                          AI_EMBED_WRITE); n=0 -> status (read and write profiles, their indexes, pending, today, Shorts)
 //   POST /admin/search-debug ?q=[&profile=g256]  bearer ADMIN_TOKEN -> the vector half of /search for one query with
@@ -49,26 +47,27 @@
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import type { AppEnv } from '../env'
-import { isChinese, matchLang, type Lang } from '../i18n'
+import { isChinese, makeT, matchLang, type Lang } from '../i18n'
+import { ASK_VIDEO_TTL, askVideoKey, FIXED_AGENT_TTL, fixedForm, videoQuestions } from './entry'
 import * as q from '../lib/db'
 import { etDay, VIDEO_ID_RE } from '../lib/format'
 import { notifyOn, send } from '../lib/notify'
 import { dailyReport, operatorText } from '../ingest/report'
-import { AgentError, runAgent, toAgentVideo, type AgentDebug, type AgentEntity, type AgentHooks, type AgentLibrary, type AgentStep, type AgentTimings, type AgentVideo } from './agent'
+import { AgentError, runAgent, toAgentVideo, type AgentDebug, type AgentEntity, type AgentHooks, type AgentInput, type AgentLibrary, type AgentStep, type AgentTimings, type AgentVideo } from './agent'
 import type { Block, Kind, Play } from './answer'
 import { recordWanted, wantedKey, type BridgeHit } from './bridge-db'
 import { ogImages } from './og'
 import { encodeEvent, SSE_HEADERS, SSE_PAD } from './stream'
 import { ingestStatus, runIngest, type IngestEnv } from '../ingest/ingest'
 import { sitemapStatus } from '../lib/sitemap'
+import { nameIndexStatus } from '../lib/name-index'
 import { embedStatus, embedTextsById, runEmbedJob, sameSecret } from './embed'
-import { budgetTicket, checkQuota, questionGate, verifyTurnstile, type Endpoint, type Ticket, type Usage } from './guard'
+import { budgetTicket, checkQuota, QUESTION_SEARCH_UNITS, questionGate, verifyTurnstile, type Endpoint, type Ticket, type Usage } from './guard'
 import { askPage, type RenderPage } from './page'
-import { askVideoPrompt, LANG_NAME, summaryPrompt } from './prompts'
+import { askVideoPrompt, LANG_NAME } from './prompts'
 import { AiConfigError, getProvider, isLocalHost, usableCache, type Msg, type Provider } from './provider'
-import { diversify } from './rank'
-import { loadLines, r2GetJson, r2PutJson, sumKey, SUMMARY_TTL, trKey, type TrDoc } from './store'
-import { extractKeywords, parseCitations, plainText, transcriptForPrompt } from './text'
+import { loadLines, r2GetJson, r2PutJson, sumKey, trKey, type TrDoc } from './store'
+import { ASK_VIDEO_CONTEXT_TOKENS, parseCitations, plainText, transcriptForPrompt } from './text'
 import { sanitizeProfile, type Profile } from './tools'
 import { accountProfile } from '../account/session'
 import { translateLines, type TranslateResult } from './translate'
@@ -77,11 +76,10 @@ import { normQuery, SEARCH_WINDOW } from './search'
 import { approxFloorOf, floorSource, PROFILES, profileById, readProfile } from './embed-model'
 import { debugView, type DebugRow } from './vec-score'
 import { embedQueries, getIndex, vectorFloor, VectorizeIndex } from './vector'
-import { webHook, type WebAnswer, type WebSource } from './web'
+import { webHook, type WebAnswer, type WebHookOpts, type WebSource } from './web'
 
 const MAX_BODY = 4 * 1024
 const MAX_QUESTION = 500
-const ASK_VIDEO_CONTEXT_TOKENS = 6000
 
 const limitBody = bodyLimit({ maxSize: MAX_BODY, onError: (c) => c.json({ error: 'too_large', max_bytes: MAX_BODY }, 413) })
 
@@ -115,8 +113,8 @@ const trimDesc = (s: string | null | undefined, n: number) => (s ?? '').replace(
 
 // ---------------------------------------------------------------- agent plumbing
 
-const AGENT_MAX_BODY = 32 * 1024 // history + profile
-const AGENT_MAX_MESSAGES = 30
+let AGENT_MAX_BODY = 32 * 1024 // history + profile
+let AGENT_MAX_MESSAGES = 30
 const AGENT_CACHE_TTL = 3 * 60 * 60 // single-question answers (suggested prompts) are shared for 3 h
 const agentLimit = bodyLimit({ maxSize: AGENT_MAX_BODY, onError: (c) => c.json({ error: 'too_large', max_bytes: AGENT_MAX_BODY }, 413) })
 
@@ -164,7 +162,18 @@ const stripWebMarks = (s: string) => s.replace(/\s?\[w:[A-Z]\]/g, '')
 /** For JSON clients (cached ai.js from before the stream, search.js): no web marks in the text. */
 const forJson = (p: AgentPayload): AgentPayload => ({ ...p, answer: stripWebMarks(p.answer) })
 
-type Prepared = { p: Provider; ticket: Ticket; web: Awaited<ReturnType<typeof webHook>>; cacheKey: string | null; host: string }
+type Prepared = {
+  p: Provider
+  ticket: Ticket
+  web: Awaited<ReturnType<typeof webHook>>
+  cacheKey: string | null
+  host: string
+}
+/** A ready video question's kept answer (KV av:v1:…, entry.ts askVideoKey). transcript: the transcript tokens it read
+ *  (ASK_VIDEO_CONTEXT_TOKENS, or a member's plan's); payload.sampled: the transcript was longer and excerpted. */
+type KeptVideo = { model?: string; at?: string; payload?: Record<string, unknown> & { sampled?: boolean }; transcript?: number }
+/** A kept answer (KV agent:v7:…). capped: its question had more subjects than the answer searched (agent.ts). */
+type Kept = { model?: string; payload?: AgentPayload; capped?: number }
 
 /** Shared by /api/agent (JSON or stream) and /api/ask: cache (single question) -> provider -> quota, Turnstile and the
  *  web cap side by side. Returns an error Response, a cached payload, or what the run needs. */
@@ -174,33 +183,38 @@ async function agentPrepare(c: C, input: { messages: Msg[]; lang: Lang }, ep: En
   if (p instanceof Response) return p
   const cacheKey = input.messages.length === 1 ? await agentCacheKey(input.lang, input.messages[0].content) : null
   if (cacheKey) {
-    const hit = await env.RL.get<{ model?: string; payload?: AgentPayload }>(cacheKey, 'json').catch(() => null)
-    if (hit?.payload && usableCache(hit.model, p)) {
+    const hit = await env.RL.get<Kept>(cacheKey, 'json').catch(() => null)
+    let usable = !!hit?.payload && usableCache(hit.model, p)
+    if (hit?.payload && usable) {
       c.header('Cache-Control', 'no-store')
       return { cached: { ...hit.payload, cached: true } }
     }
   }
   const host = new URL(c.req.url).hostname
+  const hook: WebHookOpts = { mock: p.name === 'mock', local: isLocalHost(host), lang: input.lang, langName: LANG_NAME[input.lang] ?? 'English', userTexts: input.messages.filter((m) => m.role === 'user').map((m) => m.content) }
   // the quota read, the Turnstile check and the web cap read are independent round trips: side by side
-  const [ticket, ts, web] = await Promise.all([
+  const [ticket, ts, shared] = await Promise.all([
     checkQuota(c, ep),
     verifyTurnstile(c, turnstile),
     // live web answers (web.ts): null = off (no DEEPSEEK_API_KEY in production, or today's WEB_DAILY_CALLS used up)
-    webHook(env, { mock: p.name === 'mock', local: isLocalHost(host), lang: input.lang, langName: LANG_NAME[input.lang] ?? 'English', userTexts: input.messages.filter((m) => m.role === 'user').map((m) => m.content) }),
+    webHook(env, hook),
   ])
   if (ticket instanceof Response) return ticket
+  let web = shared
   if (ts) {
     ticket.release() // no model call: a paid count taken before it goes back (guard.ts)
     return ts
   }
   // a question that will run takes its library searches of the site's new searches this minute (guard.ts questionGate);
   // after the daily counts, so a visitor over their own limit cannot use up everyone's minute
-  const busy = await questionGate(c)
+  let searches = QUESTION_SEARCH_UNITS
+  let busy = await questionGate(c, searches)
   if (busy) {
     ticket.release()
     return busy
   }
-  return { p, ticket, web, cacheKey, host }
+  const prep: Prepared = { p, ticket, web, cacheKey, host }
+  return prep
 }
 
 class AgentFailed extends Error {}
@@ -254,7 +268,8 @@ async function agentRun(
   const bridgeVideos = (hits: BridgeHit[]) => hits.map((h) => ({ term: h.term, videos: h.rows.map(toAgentVideo) }))
   let res
   try {
-    res = await runAgent(p, ctx, { messages: input.messages, lang: input.lang, ...((env.AI_AGENT_REASONING ?? '').trim() === 'none' ? { reasoning: 'none' as const } : {}) }, {
+    const run: AgentInput = { messages: input.messages, lang: input.lang, ...((env.AI_AGENT_REASONING ?? '').trim() === 'none' ? { reasoning: 'none' as const } : {}) }
+    res = await runAgent(p, ctx, run, {
       ...hooks,
       web: (w) => {
         onWeb(w)
@@ -312,7 +327,11 @@ async function agentRun(
   // shared with everyone who asks the same question: never an answer made with the asker's taste profile in the prompt
   // (launch review 2026-11-21, D7: the profile line was in the prompt, the answer was cached for 3 hours all the same)
   if (!o.debug && prep.cacheKey && !res.usedProfile && !res.profiled && !res.degraded && (res.videos.length || webSources.length || res.blocks.length || res.body.length > 200)) {
-    waitUntil(c, env.RL.put(prep.cacheKey, JSON.stringify({ model: p.model, at: new Date().toISOString(), payload }), { expirationTtl: AGENT_CACHE_TTL }).catch((err) => console.error('agent cache', String(err))))
+    // a question of one of the ready forms the pages offer (entry.ts: the Ask button's questions, the companion's
+    // questions about a video's subject) is asked again and again: kept 24 hours instead of 3 (capped as any other)
+    const ttl = fixedForm(input.messages[0]?.content ?? '', input.lang) ? FIXED_AGENT_TTL : AGENT_CACHE_TTL
+    const kept: Kept & { at: string } = { model: p.model, at: new Date().toISOString(), payload, ...(res.capped ? { capped: res.capped } : {}) }
+    waitUntil(c, env.RL.put(prep.cacheKey, JSON.stringify(kept), { expirationTtl: ttl }).catch((err) => console.error('agent cache', String(err))))
   }
   const tw = w ? w.inTokens + w.outTokens : 0
   return {
@@ -456,68 +475,13 @@ export function aiRouter(render: RenderPage) {
     return c.json({ video_id: id, lang, from: orig, source: 'translated', partial: res.partial, lines: res.lines, usage: ticket.usage })
   })
 
-  // ---------------------------------------------------------------- summary
-  ai.get('/api/summary/:id', async (c) => {
-    const id = c.req.param('id')
-    const lang = pickLang(c, c.req.query('lang'))
-    if (!VIDEO_ID_RE.test(id)) return bad(c, 'id')
-    if (!lang) return bad(c, 'lang')
-    const env = aiEnv(c)
-    const video = await q.videoFull(env.DB, id)
-    if (!video) return c.json({ error: 'not_found' }, 404)
-    // stored summaries are en or Simplified zh; zh-Hant gets the Simplified one (no conversion without a model call)
-    const label = isChinese(lang) ? video.summary_zh : lang === 'en' ? video.summary_en : null
-    if (label) {
-      c.header('Cache-Control', 'public, max-age=3600')
-      return c.json({ video_id: id, lang, summary: label, source: 'label' })
-    }
-    const p = provider(c)
-    if (p instanceof Response) return p
-    const hit = await env.RL.get<{ summary?: string; model?: string }>(sumKey(id, lang), 'json').catch(() => null)
-    if (hit?.summary && usableCache(hit.model, p)) {
-      c.header('Cache-Control', 'public, max-age=3600')
-      return c.json({ video_id: id, lang, summary: hit.summary, source: 'cached' })
-    }
-    const ticket = await checkQuota(c, 'summary')
-    if (ticket instanceof Response) return ticket
-    const ts = await verifyTurnstile(c)
-    if (ts) {
-      ticket.release()
-      return ts
-    }
-    // from here to the model's reply every failure gives the ticket back (upstreamFailed): reading the transcript from R2
-    // throwing held the reservation until midnight (sweep 2026-11-25)
-    let r
-    try {
-      const orig = (video.sub_langs ?? '').split(',').filter(Boolean)[0]
-      const lines = orig ? await loadLines(env.SUBS, id, orig) : null
-      let head = ''
-      for (const l of lines ?? []) {
-        if (head.length > 1500) break
-        head += (head ? ' ' : '') + l.t
-      }
-      r = await p.complete(
-        summaryPrompt({
-          lang,
-          title: video.title ?? '',
-          channel: video.channel_name ?? '',
-          description: trimDesc(video.description, 1200),
-          labelSummary: video.summary_en ?? video.summary_zh,
-          tags: video.facts,
-          transcriptHead: head.slice(0, 1600),
-        }),
-      )
-    } catch (err) {
-      return upstreamFailed(c, err, ticket)
-    }
-    // the tokens are spent: counted before anything else can fail; keeping the summary for others is best effort
-    ticket.commit(r.inTokens + r.outTokens)
-    const summary = plainText(r.text).replace(/\s*\n+\s*/g, ' ').slice(0, 600)
-    await env.RL.put(sumKey(id, lang), JSON.stringify({ summary, model: p.model, at: new Date().toISOString() }), { expirationTtl: SUMMARY_TTL }).catch((err) => console.error('summary put', String(err).slice(0, 160)))
-    return c.json({ video_id: id, lang, summary, source: 'generated', usage: ticket.usage })
-  })
-
   // ---------------------------------------------------------------- ask about this video
+  // body.ready = true: one of the watch page's ready questions (entry.ts, the companion): its answer is kept per video,
+  // language and question for 30 days and served free (no daily count, no Turnstile, no D1 read) once the server has
+  // checked that the question is one of this video's own (from its labels, before anything is kept: a forged or
+  // out-of-date question is answered as the visitor's own and not kept). A question of one's own is never kept, as before.
+  // body.stream = true (or Accept: text/event-stream): the answer as it is written, one JSON line per event (the agent's
+  // pattern): {t:"delta", text} · {t:"done", …the JSON answer} · {t:"error", error}. Errors before the model call stay JSON.
   ai.post('/api/ask-video', limitBody, async (c) => {
     const body = await readBody(c)
     if (!body) return bad(c, 'body')
@@ -527,11 +491,29 @@ export function aiRouter(render: RenderPage) {
     if (!VIDEO_ID_RE.test(id)) return bad(c, 'video_id')
     if (!question || question.length > MAX_QUESTION) return bad(c, 'question')
     if (!lang) return bad(c, 'lang')
+    const streamed = body.stream === true || /text\/event-stream/i.test(c.req.header('accept') ?? '')
     const env = aiEnv(c)
-    const video = await q.videoFull(env.DB, id)
-    if (!video) return c.json({ error: 'not_found' }, 404)
     const p = provider(c)
     if (p instanceof Response) return p
+    const key = body.ready === true ? await askVideoKey(id, lang, question) : null
+    if (key) {
+      const hit = await env.RL.get<KeptVideo>(key, 'json').catch(() => null)
+      let usable = !!hit?.payload && usableCache(hit.model, p)
+      // an answer from excerpts of a long video, made with less transcript than this member's plan reads: made again,
+      if (hit?.payload && usable) {
+        c.header('Cache-Control', 'no-store')
+        const out = { ...hit.payload, cached: true }
+        return streamed ? c.body(encodeEvent({ t: 'done', ...out, ms: 0 }), 200, SSE_HEADERS) : c.json(out)
+      }
+    }
+    const video = await q.videoFull(env.DB, id)
+    if (!video) return c.json({ error: 'not_found' }, 404)
+    // a ready question is kept only when it is one of this video's own (its labels: one indexed read, on a miss only)
+    let keep = false
+    if (key) {
+      const entities = await q.videoEntities(env.DB, id).catch(() => [])
+      keep = videoQuestions({ video_id: id, content_type: video.content_type, sub_langs: video.sub_langs, entities }, makeT(lang), lang).some((x) => x.route === 'video' && x.q === question)
+    }
     const ticket = await checkQuota(c, 'ask_video')
     if (ticket instanceof Response) return ticket
     const ts = await verifyTurnstile(c, body.turnstile)
@@ -540,22 +522,20 @@ export function aiRouter(render: RenderPage) {
       return ts
     }
 
-    // from here to the model's reply every failure gives the ticket back (upstreamFailed): reading the transcript from R2
-    // throwing held the reservation until midnight (sweep 2026-11-25)
-    let r
-    let lines: Awaited<ReturnType<typeof loadLines>> = null
-    let tr: ReturnType<typeof transcriptForPrompt> | null = null
-    try {
+    /** The model's answer (pieces to onDelta as it is written). From here to the model's reply every failure gives the
+     *  ticket back (upstreamFailed): reading the transcript from R2 throwing held the reservation until midnight (sweep
+     *  2026-11-25). */
+    const run = async (onDelta?: (text: string) => void) => {
       const orig = (video.sub_langs ?? '').split(',').filter(Boolean)[0]
-      const [got, cachedSum] = await Promise.all([
+      const [lines, cachedSum] = await Promise.all([
         orig ? loadLines(env.SUBS, id, orig) : Promise.resolve(null),
         isChinese(lang) || lang === 'en' ? Promise.resolve(null) : env.RL.get<{ summary?: string }>(sumKey(id, lang), 'json').catch(() => null),
       ])
-      lines = got
       const summary = (isChinese(lang) ? video.summary_zh : null) ?? video.summary_en ?? video.summary_zh ?? cachedSum?.summary ?? null
-      tr = lines ? transcriptForPrompt(lines, ASK_VIDEO_CONTEXT_TOKENS) : null
-      r = await p.complete(
-        askVideoPrompt({
+      let budget = ASK_VIDEO_CONTEXT_TOKENS
+      const tr = lines ? transcriptForPrompt(lines, budget) : null
+      const r = await p.complete({
+        ...askVideoPrompt({
           lang,
           title: video.title ?? '',
           channel: video.channel_name ?? '',
@@ -566,14 +546,48 @@ export function aiRouter(render: RenderPage) {
           sampled: tr?.sampled,
           question,
         }),
-      )
-    } catch (err) {
-      return upstreamFailed(c, err, ticket)
+        ...(onDelta ? { onDelta } : {}),
+      })
+      ticket.commit(r.inTokens + r.outTokens) // the tokens are spent: counted before anything else can fail
+      const answer = plainText(r.text)
+      const payload = { video_id: id, lang, answer, cites: lines ? parseCitations(answer, lines) : [], grounded: lines ? 'transcript' : 'metadata', sampled: !!tr?.sampled }
+      // kept for everyone who taps the same ready question on this video (an answer from the transcript only)
+      // (with the transcript tokens it read: a member whose plan reads more gets an answer from excerpts made again)
+      const kept: KeptVideo = { model: p.model, at: new Date().toISOString(), payload, transcript: budget }
+      if (key && keep && lines) waitUntil(c, env.RL.put(key, JSON.stringify(kept), { expirationTtl: ASK_VIDEO_TTL }).catch((err) => console.error('ask-video cache', String(err))))
+      return { ...payload, usage: ticket.usage }
     }
-    ticket.commit(r.inTokens + r.outTokens) // the tokens are spent: counted before anything else can fail
-    const answer = plainText(r.text)
-    const cites = lines ? parseCitations(answer, lines) : []
-    return c.json({ video_id: id, lang, answer, cites, grounded: lines ? 'transcript' : 'metadata', sampled: !!tr?.sampled, usage: ticket.usage })
+
+    if (!streamed) {
+      try {
+        return c.json(await run())
+      } catch (err) {
+        return upstreamFailed(c, err, ticket)
+      }
+    }
+    const t0 = Date.now()
+    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>()
+    const w = writable.getWriter()
+    const enc = new TextEncoder()
+    let open = true
+    const send = (o: Record<string, unknown>) => {
+      if (!open) return
+      w.write(enc.encode(encodeEvent(o, t0))).catch(() => {
+        open = false // the viewer left: the answer is paid for and may be kept, so the run goes on
+      })
+    }
+    const work = (async () => {
+      await w.write(enc.encode(SSE_PAD)).catch(() => undefined)
+      try {
+        send({ t: 'done', ...(await run((text) => send({ t: 'delta', text }))) })
+      } catch (err) {
+        console.error('ai failed', c.req.path, err instanceof Error ? err.message : String(err))
+        ticket.commit(0, false) // no answer: the request does not count
+        send({ t: 'error', error: 'ai_unavailable' })
+      }
+    })().finally(() => w.close().catch(() => undefined))
+    waitUntil(c, work)
+    return c.body(readable, 200, SSE_HEADERS)
   })
 
   // ---------------------------------------------------------------- the agent
@@ -590,57 +604,6 @@ export function aiRouter(render: RenderPage) {
     if (body.stream === true || /text\/event-stream/i.test(c.req.header('accept') ?? '')) return agentStream(c, input, body.turnstile)
     const out = await agentReply(c, input, 'agent', body.turnstile)
     return out instanceof Response ? out : c.json(forJson(out))
-  })
-
-  // ---------------------------------------------------------------- ask FashionTube (legacy contract, now the agent)
-  ai.post('/api/ask', limitBody, async (c) => {
-    const body = await readBody(c)
-    if (!body) return bad(c, 'body')
-    const question = String(body.question ?? body.q ?? '').trim()
-    const lang = pickLang(c, body.lang)
-    if (!question || question.length > MAX_QUESTION) return bad(c, 'question')
-    if (!lang) return bad(c, 'lang')
-    const out = await agentReply(c, { messages: [{ role: 'user', content: question }], lang, profile: null }, 'ask', body.turnstile)
-    if (out instanceof Response) return out
-    return c.json({
-      lang,
-      answer: stripWebMarks(out.answer),
-      videos: out.videos.map((v) => ({ video_id: v.video_id, title: v.title, channel: v.channel, thumbnail: v.thumbnail })),
-      cited: out.cited,
-      keywords: extractKeywords(question),
-      steps: out.steps,
-      ...(out.web?.length ? { web: out.web } : {}),
-      ...(out.videos.length ? {} : { empty: true }),
-      ...(out.cached ? { cached: true } : {}),
-      ...(out.usage ? { usage: out.usage } : {}),
-    })
-  })
-
-  // ---------------------------------------------------------------- related videos by vector similarity
-  // Same card shape as GET /api/related/:id. Vectorize: getByIds(id) -> query (max 3 per channel). Falls
-  // back to the channel + shared-entity overlap when there is no index or the video is not embedded yet.
-  ai.get('/api/related2/:id', async (c) => {
-    const id = c.req.param('id')
-    if (!VIDEO_ID_RE.test(id)) return c.json({ error: 'bad_id' }, 400)
-    const env = aiEnv(c)
-    const video = await q.videoFull(env.DB, id)
-    if (!video) return c.json({ error: 'not_found' }, 404)
-    const index = getIndex(env, new URL(c.req.url).hostname)
-    let source: 'vector' | 'overlap' = 'overlap'
-    let videos: q.VideoCard[] = []
-    if (index.kind === 'vectorize') {
-      const ids = await index.similar([id], {}, 36).catch((err) => {
-        console.error('related2 vectorize', String(err).slice(0, 200))
-        return [] as string[]
-      })
-      if (ids.length >= 4) {
-        videos = diversify(await q.videosByIds(env.DB, ids.slice(0, 60), { listedOnly: true }), (v) => v.channel_id, 3, 12)
-        if (videos.length >= 4) source = 'vector' // too few left after dropping channel-only rows: use overlap
-      }
-    }
-    if (source === 'overlap') videos = await q.related(env.DB, id, video.channel_id)
-    c.header('Cache-Control', 'public, max-age=3600')
-    return c.json({ videos, source })
   })
 
   // ---------------------------------------------------------------- embedding job (admin)
@@ -674,6 +637,28 @@ export function aiRouter(render: RenderPage) {
       const v = await env.RL.get(wantedKey(day), 'json').catch(() => null)
       if (v) out[day] = v
     }
+    return c.json(out)
+  })
+
+  // ---------------------------------------------------------------- the AI's entrances, used (admin)
+  // POST /admin/ai-entry?days=7 -> {day: {key: n}} for the last N ET days (entry.ts ENTRY_KEYS: cs / cq / co the companion
+  // shown, a ready question tapped, one's own sent; fo / fq / ft:<kind of page> the Ask button opened, a ready question
+  // tapped, one's own sent). Anonymous daily totals (lib/behavior.ts); each day is a primary-key prefix of bh_click_day.
+  ai.post('/admin/ai-entry', async (c) => {
+    const env = aiEnv(c)
+    const token = env.ADMIN_TOKEN
+    if (!token) return c.json({ error: 'not_found' }, 404)
+    const given = /^Bearer\s+(.+)$/i.exec(c.req.header('authorization') ?? '')?.[1]?.trim() ?? ''
+    if (!given || !(await sameSecret(given, token))) return c.json({ error: 'unauthorized' }, 401)
+    c.header('Cache-Control', 'no-store')
+    const days = Math.max(1, Math.min(30, Number.parseInt(c.req.query('days') ?? '7', 10) || 7))
+    const list = Array.from({ length: days }, (_, i) => etDay(new Date(Date.now() - i * 86_400_000)))
+    const res = await env.DB.batch<{ k: string; n: number }>(list.map((day) => env.DB.prepare(`SELECT k, n FROM bh_click_day WHERE day = ?1 AND src = 'ai'`).bind(day)))
+    const out: Record<string, Record<string, number>> = {}
+    list.forEach((day, i) => {
+      const rows = res[i]?.results ?? []
+      if (rows.length) out[day] = Object.fromEntries(rows.map((r) => [r.k, r.n]))
+    })
     return c.json(out)
   })
 
@@ -797,8 +782,9 @@ export function aiRouter(render: RenderPage) {
     const given = /^Bearer\s+(.+)$/i.exec(c.req.header('authorization') ?? '')?.[1]?.trim() ?? ''
     if (!given || !(await sameSecret(given, token))) return c.json({ error: 'unauthorized' }, 401)
     c.header('Cache-Control', 'no-store')
-    // + the sitemap's pass, last full pass and URL counts (lib/sitemap.ts; KV only)
-    if (c.req.query('status') === '1') return c.json({ ...(await ingestStatus(env)), sitemap: await sitemapStatus(env) })
+    // + the sitemap's pass, last full pass and URL counts (lib/sitemap.ts) and the name index pages' (lib/name-index.ts;
+    // KV only)
+    if (c.req.query('status') === '1') return c.json({ ...(await ingestStatus(env)), sitemap: await sitemapStatus(env), name_index: await nameIndexStatus(env) })
     const dry = c.req.query('dry') === '1'
     // a real pass spends YouTube units and model tokens: only with the kill switch on
     if (!dry && (env.INGEST_ENABLED ?? '').trim() !== '1') return c.json({ error: 'disabled', hint: 'set INGEST_ENABLED=1 or use dry=1' }, 409)

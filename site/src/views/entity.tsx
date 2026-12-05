@@ -1,8 +1,9 @@
 // /e/:slug: one page per name (house, designer, person, style, technique, season …).
 //   header    kicker (the name's types), name, videos; one action row: the guides for it (houses and designers:
-//             "Where to start" and "Season board"; other names: "Where to start") and "Ask about <name>" (a menu of
-//             questions, links to /ask); one "Related" row (co-occurring designers, houses, people, seasons;
-//             src/search/data.entityPage)
+//             "Where to start" and "Season board"; other names: "Where to start"); "Ask about <name>" with the page's
+//             three questions as Ask chips, answered in place (AI_PAGE_ASK, components.tsx PageAskRow; off: a menu of
+//             the questions that link to /ask, as before 2026-12-04); one "Related" row (co-occurring designers, houses,
+//             people, seasons; src/search/data.entityPage)
 //   controls  one row: All, the name's types (a designer who is also a house), the formats its videos have; Top | Newest
 //             at its end
 //   videos    first row, then a Shorts row, then the rest. Top = round-robin over formats (runway, review,
@@ -12,7 +13,7 @@ import type { Entity } from '../lib/db'
 import { previewText } from '../lib/format'
 import type { EntityPageData, RelatedEntity } from '../search/data'
 import type { EntitySort } from '../search/logic'
-import { AiSpark, Empty, Icon, Pager, ScrollArrow, Section, Segmented, ShortsRow, type V, VideoGrid } from './components'
+import { AiSpark, Empty, Icon, PageAskRow, Pager, ScrollArrow, Section, Segmented, ShortsRow, type V, VideoGrid } from './components'
 
 /** entities.facets (export_d1.py Ent.facets): {"t": {type: videos}, "r": {role: videos}}; null = one type, no roles. */
 export function readFacets(e: Entity): { types: [string, number][]; roles: [string, number][] } {
@@ -27,8 +28,8 @@ export function readFacets(e: Entity): { types: [string, number][]; roles: [stri
 
 /** "Ask about <name>": one control that opens the questions (links to /ask?q=), so the header keeps one action row.
  *  A <details> disclosure (works without JavaScript; app.js closes it on Escape or a click outside). */
-const AskMenu = ({ asks, name, t }: { asks: string[]; name: string; t: V['t'] }) => (
-  <details class="ask-menu" data-pop>
+const AskMenu = ({ asks, name, t, fallback }: { asks: string[]; name: string; t: V['t']; fallback?: boolean }) => (
+  <details class="ask-menu" data-pop data-page-ask-fallback={fallback ? '' : undefined}>
     {/* the name for screen readers at every width: phones hide the long label and show "Ask" (aria-hidden) */}
     <summary class="btn ask-menu__btn" aria-label={t('entity.ask_about', { name })}>
       <AiSpark size={17} />
@@ -70,7 +71,19 @@ export function entityDescription(e: Entity, data: Pick<EntityPageData, 'related
 }
 
 export const EntityPage = (
-  p: V & { e: Entity; type?: string; fmt?: string; sort: EntitySort; data: EntityPageData; page: number; limit: number; asks: string[]; guides: EntityGuides },
+  p: V & {
+    e: Entity
+    type?: string
+    fmt?: string
+    sort: EntitySort
+    data: EntityPageData
+    page: number
+    limit: number
+    asks: string[]
+    guides: EntityGuides
+    /** the page's own questions in its head (AI_PAGE_ASK on or in preview): they replace the menu */
+    pageAsk?: { gate: 'on' | 'preview'; qs: { id: string; q: string }[] }
+  },
 ) => {
   const { t, lang, e, data } = p
   const facets = readFacets(e)
@@ -116,7 +129,8 @@ export const EntityPage = (
           {e.name}
         </h1>
         <p class="page-head__meta">{t('entity.videos', { n: n.toLocaleString(lang) })}</p>
-        {(p.guides.start || p.guides.board || p.asks.length > 0) && (
+        {/* the menu stays where the row is not shown to everyone: off, or "preview" (app.js removes it for the preview) */}
+        {(p.guides.start || p.guides.board || (p.asks.length > 0 && p.pageAsk?.gate !== 'on')) && (
           <div class="ent-actions">
             {p.guides.start && (
               <a class="btn btn--primary" href={p.guides.start}>
@@ -130,9 +144,10 @@ export const EntityPage = (
                 {t('entity.guide_board')}
               </a>
             )}
-            {p.asks.length > 0 && <AskMenu asks={p.asks} name={e.name} t={t} />}
+            {p.asks.length > 0 && p.pageAsk?.gate !== 'on' && <AskMenu asks={p.asks} name={e.name} t={t} fallback={!!p.pageAsk} />}
           </div>
         )}
+        {p.pageAsk && <PageAskRow kind="entity" label={t('entity.ask_about', { name: e.name })} qs={p.pageAsk.qs} gate={p.pageAsk.gate} t={t} />}
         {related.length > 0 && (
           <div class="ent-related">
             <h2 class="ent-related__label">{t('search.related_names')}</h2>

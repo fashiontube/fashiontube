@@ -49,6 +49,15 @@ test('subjects: three houses, and more pairs than searches (every name gets one 
   const q = queries('Chanel, Dior and Prada: FW24 versus SS25')
   assert.equal(q.length, MAX_SUBJECTS)
   assert.deepEqual(q.slice(0, 3), ['Chanel FW24', 'Dior FW24', 'Prada FW24'])
+  // more searches when asked (`max`): every pair of the question, in the same order; `capped` says some were left out
+  const all = planSubjects('Chanel, Dior and Prada: FW24 versus SS25', E, 8)
+  assert.deepEqual(all.subjects.map((x) => x.query), ['Chanel FW24', 'Dior FW24', 'Prada FW24', 'Chanel SS25', 'Dior SS25', 'Prada SS25'])
+  assert.equal(all.capped, undefined, 'all six fit in eight')
+  assert.equal(planSubjects('Chanel, Dior and Prada: FW24 versus SS25', E).capped, true, 'four of six')
+  assert.deepEqual(planSubjects('Chanel, Dior and Prada: FW24 versus SS25', E, 6).subjects.length, 6)
+  assert.equal(planSubjects('Chanel, Dior and Prada: FW24 versus SS25', E, 6).capped, undefined)
+  // a question of one subject is one search, whatever the most
+  assert.deepEqual(planSubjects('How is a Hermès Kelly bag made?', E, 8).subjects.length, 1)
 })
 
 test('subjects: instructions to the assistant are left out of every search', () => {

@@ -211,17 +211,32 @@ async function call(method, url, body, ts) {
   }
 }
 
+/** Sign-in is not set up on this server (account/router.tsx: no accounts database, no AUTH_SECRET, no mail): the only
+ *  503s that mean "not open yet"; any other 503 is the site being busy (D1 refusing work, the minute's searches). */
+const SIGNIN_OFF = /^(accounts_off|auth_unconfigured|mail_unconfigured)$/
+
+/** One line for a request that failed, saying what happened, in the site's own words (audit 2026-12-04: "check your
+ *  connection" was said for every failure): no answer at all = offline (account.err.network), too many tries
+ *  (account.err.too_many), the site busy (wait.busy.body), anything else "try again in a moment" (lab.error). */
+export function failText(res) {
+  const d = res.data || {}
+  if (res.status === 0) return tr('account.err.network')
+  if (res.status === 429) return tr('account.err.too_many', { rel: relIn(Number(d.retry_after_s) || 60) })
+  if (res.status === 503 && d.error === 'busy') return tr('wait.busy.body')
+  return tr('lab.error')
+}
+
 /** One line for a failed sign-in request. */
-function errorText(res, step) {
+export function errorText(res, step) {
   const d = res.data || {}
   if (res.status === 0) return tr('account.err.network')
   if (res.status === 429) return tr('account.err.too_many', { rel: relIn(d.retry_after_s || 3600) })
   if (res.status === 403 && /^turnstile_/.test(d.error || '')) return tr('account.err.turnstile')
   if (res.status === 400 && d.error === 'code_invalid') return tr(step === 'link' ? 'account.err.link' : 'account.err.code')
   if (res.status === 400 && d.field === 'email') return tr('account.err.email')
-  if (res.status === 503) return tr('account.err.off')
+  if (res.status === 503) return tr(SIGNIN_OFF.test(d.error || '') ? 'account.err.off' : 'wait.busy.body')
   if (d.error === 'mail_failed') return tr('account.err.mail')
-  return tr('account.err.network')
+  return failText(res)
 }
 
 /** The address this browser asked a code for in the last 15 minutes (localStorage ft:acct:pending), so its own mail's
@@ -532,7 +547,7 @@ async function accountPage(api) {
     const sent = held || !sync ? 'held' : await sync.flush()
     const res = await call('POST', path, {})
     btn.disabled = false
-    if (!res.ok && res.status !== 401) return say(tr('account.err.network'), 'error')
+    if (!res.ok && res.status !== 401) return say(failText(res), 'error')
     sync?.stop()
     let lists = ''
     if (sent === 'done' || sent === 'nothing') {

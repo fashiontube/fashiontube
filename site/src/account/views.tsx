@@ -23,9 +23,12 @@ export const G = {
 
 /** The strings account-page.js uses, for this language (English where one is missing). */
 let clientKey = (k: string) => k.startsWith('account.')
+/** ... and the site's own lines for a failure that is not the person's to fix (account-page.js failText): the site
+ *  busy (the busy page's), "try again in a moment" (the guides'). */
+const SHARED_KEYS = new Set(['wait.busy.body', 'lab.error'])
 function clientStrings(lang: Lang) {
   const d = dictFor(lang)
-  return Object.fromEntries(Object.entries(d).filter(([k]) => clientKey(k)))
+  return Object.fromEntries(Object.entries(d).filter(([k]) => clientKey(k) || SHARED_KEYS.has(k)))
 }
 
 /** The page's data for account-page.js: which page, its language and the strings. */

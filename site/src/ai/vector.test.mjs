@@ -184,7 +184,7 @@ test('getIndex: AI_EMBED_READ picks the index and the query model; the read inde
   assert.deepEqual(Object.values(hits.scores), [0.9]) // 0.9 clears 0.73
 })
 
-test('similar: seeds only the read index holds; none of them there = [] (related2 falls back to overlap)', async () => {
+test('similar: seeds only the read index holds; none of them there = [] (recommend then picks by taste alone)', async () => {
   const log = []
   const v = unit(2).slice(0, 256)
   const vec = namedVec('q', log, { aaaaaaaaaaa: v })

@@ -5,13 +5,17 @@ import * as q from './lib/db'
 import { isolateCache } from './lib/isolate-cache'
 import { keyHash, swr, swrPut, type SwrCtx } from './lib/kv-swr'
 import { fashionFirst, LIVE_TIERS, liveEligible, liveForReader, pickForReader } from './lib/home-pick'
+import { type HomeNames, houseOrder, NAME_CANDIDATES, NAME_SAMPLE, nameCards, type NameRow, type NameSample, NAMES_EVERY_MS, topicOrder } from './lib/home-names'
+import { INDEX, INDEX_KINDS, indexHref, indexPage, isIndexKey, kindParam, readIndex } from './lib/name-index'
 import { looksAutomated, overLimit, parseBeacon, writeBeacon } from './lib/behavior'
 import { LANG_RE, previewText, thumb, thumbHi, thumbSet, THUMB_SIZES, TIERS, VIDEO_ID_RE } from './lib/format'
 import { isChinese } from './i18n'
 import { langMiddleware } from './middleware/lang'
 import { aiRouter } from './ai/router'
+import { channelAsks, companionGate, floatGate, gateTag, homeAskGate, homeAsks, nameAsks, pageAskGate, type PageAsk, ringGate, tierAsks, videoQuestions } from './ai/entry'
 import { labRouter, guideHref, readyGuides } from './lab/router'
 import { accessRouter, readCapped } from './access/router'
+import { accessOn } from './access/switch'
 import { accountRouter } from './account/router'
 import { accountsOpen } from './account/session'
 import { httpsOnly } from './lib/https'
@@ -41,7 +45,7 @@ import {
   withoutFacts,
 } from './search/logic'
 import { querySeason } from './search/season'
-import { channelHref, VideoCardView } from './views/components'
+import { channelHref, tileName, VideoCardView } from './views/components'
 import { EntityPage, type EntityGuides, entityDescription, pageTypes } from './views/entity'
 import { ASSET_VERSION, type Brand, Layout, type LayoutProps } from './views/layout'
 import {
@@ -52,9 +56,12 @@ import {
   channelDescription,
   type HomeShelf,
   HomePage,
+  INDEX_TITLE,
   INTRO_FALLBACK,
   LivePage,
   LocalPage,
+  NameIndexPage,
+  type NameIndexView,
   NotFoundPage,
   posterOn,
   PrivacyPage,
@@ -68,7 +75,7 @@ import {
   WaitPage,
   WatchPage,
 } from './views/pages'
-import { breadcrumbLd, canonicalUrl, channelCanonical, channelLd, channelShareImage, entityLd, homeLd, shortLd, videoCanonical, videoLd, videoPosterImages, videoShareImage } from './lib/seo'
+import { breadcrumbLd, canonicalUrl, channelCanonical, channelLd, channelShareImage, entityLd, homeLd, nameIndexLd, shortLd, videoCanonical, videoLd, videoPosterImages, videoShareImage } from './lib/seo'
 import { CONTACT_EMAIL, REPO_URL } from './lib/contact'
 import { trailingSlash } from './lib/paths'
 import { apiCacheRules, CHANNEL_MAX_PAGE, shortsPage, entityTypeParam, formatParam, foryouChannels, foryouEntities, keptParams, keptSearch, pageCacheControl, pageLife, pageParam, searchChannel, searchQuery, searchTier } from './lib/edge-key'
@@ -191,6 +198,7 @@ const CACHEABLE_PATHS = [
   'live$',
   'c\\/[^/]+$',
   'e\\/[^/]+$',
+  'names\\/[a-z]+$',
   'search$',
   'guides$',
   'v\\/[A-Za-z0-9_-]{11}$',
@@ -216,6 +224,14 @@ app.use('*', async (c, next) => {
   if (sw) keyUrl.searchParams.set('__sw', sw)
   // PLAYER_POSTER off: the watch pages' old markup (YouTube's player at once) under keys of their own (on = keys as before)
   if (!posterOn(c.env) && url.pathname.startsWith('/v/')) keyUrl.searchParams.set('__pp', '0')
+  // AI_COMPANION / AI_FLOAT / AI_FLOAT_RING not all on (ai/entry.ts): every page under keys of their own, so a page made
+  // under "preview" is never served once the switch is "1" (all on = keys as before)
+  const ai = gateTag(c.env)
+  if (ai) keyUrl.searchParams.set('__ai', ai)
+  // AGENT_ACCESS off (access/switch.ts): every page under keys of their own (the AI-limit card's row, among others,
+  // offers the access only while it is on), so turning it back on never serves a copy made while it was off (on = keys
+  // as before)
+  if (!accessOn(c.env)) keyUrl.searchParams.set('__ag', '0')
   const key = new Request(keyUrl.toString(), { method: 'GET' })
   const edge = caches.default
   const life = pageLife(url.pathname)
@@ -290,8 +306,7 @@ app.use('*', async (c, next) => {
 
 // ------------------------------------------------------------------ edge cache for JSON answers
 // Answers that are the same for everyone with the same arguments (lib/edge-key.ts apiCacheRules: /api/foryou,
-// /api/shorts, /api/video/:id, /api/related/:id, /api/related2/:id), kept at
-// the edge for a short time, keyed by the route's normalized arguments (+ language and ASSET_VERSION when the body is
+// /api/shorts, /api/video/:id), kept at the edge for a short time, keyed by the route's normalized arguments (+ language and ASSET_VERSION when the body is
 // card markup, ?format=html). Only 200s without a cookie or no-store are kept; the browser's own Cache-Control is the
 // route's. X-Cache: HIT | MISS.
 const API_CACHE = apiCacheRules(Math.ceil(q.SHORTS.window / SHORTS_PAGE))
@@ -443,6 +458,11 @@ const DEFAULT_DESCRIPTION: Record<string, string> = {
   search: 'search.prompt',
 }
 
+/** The page's own questions in its flow (ai/entry.ts, AI_PAGE_ASK / AI_HOME_ASK; views/components.tsx PageAskRow): the
+ *  switch's gate and the questions the round Ask button's sheet has, or nothing while the switch is off. Built from what
+ *  the page already has: no model call, no read. */
+const askRow = (g: 'on' | 'preview' | 'off', qs: PageAsk[]) => (g === 'off' || !qs.length ? undefined : { gate: g, qs })
+
 async function render(c: C, props: Omit<LayoutProps, 'lang' | 'dir' | 't'>, status: 200 | 404 | 500 = 200) {
   const [m, b] = await Promise.all([q.meta(c.env.DB, c.req.raw), brand(c)])
   return layoutPage(c, props, status, b, m.fixture === '1')
@@ -460,6 +480,9 @@ async function layoutPage(c: C, props: Omit<LayoutProps, 'lang' | 'dir' | 't'>, 
       dir={c.get('dir')}
       t={c.get('t')}
       accounts={accountsOpen(c.env)}
+      askFloat={floatGate(c.env)}
+      askRing={ringGate(c.env)}
+      agents={accessOn(c.env)}
       fixture={fixture}
       brand={b}
       railCollapsed={railCollapsed}
@@ -529,9 +552,12 @@ type HomeData = {
   tail?: q.VideoCard[][]
   covers: Record<string, string>
   tierCounts: Record<string, number>
+  /** The name pills as before 2026-11-29: what code from before draws, and this code when `names` is missing. */
   houses: q.Entity[]
   designers: q.Entity[]
   topics: q.Entity[]
+  /** The name shelves (lib/home-names.ts): picture tiles. Missing in values stored before 2026-11-29. */
+  names?: HomeNames
 }
 /** The home page's lists in stored order: the statement (candidates fetched) and how many of them go in `rows`. */
 function homeLists(db: D1Database, now: number): [D1PreparedStatement, number][] {
@@ -545,26 +571,53 @@ function homeLists(db: D1Database, now: number): [D1PreparedStatement, number][]
     [q.latestFeaturedDiverseStmt(db, 72, 1, q.HOME_EXTRA), 36],
   ]
 }
-async function loadHome(db: D1Database, scope: object): Promise<HomeData> {
+/** The home page's name shelves (lib/home-names.ts): two D1 round trips. The candidates (one indexed read per type, in
+ *  count order: 176 rows), then one sample per name in one batch (db.nameSampleStmt: houses 80 × ≤ 400 rows, the
+ *  others 96 × ≤ 120): at most about 44,000 rows, every NAMES_EVERY_MS (refreshHome keeps the names in between). */
+async function loadNames(db: D1Database): Promise<HomeNames> {
+  const types = Object.keys(NAME_CANDIDATES) as (keyof typeof NAME_CANDIDATES)[]
+  const lists = (await db.batch<NameRow>(types.map((t) => q.topEntitiesStmt(db, t, NAME_CANDIDATES[t])))).map((r) => r.results ?? [])
+  const by = Object.fromEntries(types.map((t, i) => [t, lists[i]])) as Record<keyof typeof NAME_CANDIDATES, NameRow[]>
+  const all = lists.flat()
+  const res = await db.batch<NameSample>(all.map((e) => q.nameSampleStmt(db, e.slug, e.type === 'house' ? NAME_SAMPLE.house : NAME_SAMPLE.other)))
+  const samples = new Map(all.map((e, i) => [e.slug, res[i]?.results ?? []]))
+  // no video is the cover of two tiles: houses choose first, then designers, then the rest
+  const used = new Set<string>()
+  const now = Date.now()
+  return {
+    at: now,
+    houses: nameCards(houseOrder(by.house, samples), samples, used, now),
+    designers: nameCards(by.designer, samples, used, now),
+    topics: nameCards(topicOrder(by.season, by.style, by.era), samples, used, now),
+  }
+}
+/** `prevNames`: the names of the value stored before; kept while younger than NAMES_EVERY_MS, and when computing them
+ *  fails (the rest of the page is still stored). */
+async function loadHome(db: D1Database, scope: object, prevNames?: HomeNames): Promise<HomeData> {
   const now = Date.now()
   // one D1 round trip for every shelf: live, upcoming, the six curated sections, Shorts, latest
   const lists = homeLists(db, now)
-  const [cards, covers, tierCounts, houses, designers, topics] = await Promise.all([
+  const keep = prevNames && typeof prevNames.at === 'number' && now - prevNames.at < NAMES_EVERY_MS
+  const [cards, covers, tierCounts, houses, designers, topics, names] = await Promise.all([
     q.batchCards(db, lists.map(([stmt]) => stmt)),
     q.tierCovers(db, TIERS),
     q.tierCounts(db, scope),
     q.topEntities(db, 'house', 30),
     q.topEntities(db, 'designer', 30),
     q.topEntitiesOfTypes(db, ['season', 'style', 'era', 'item', 'material', 'technique'], 30),
+    keep ? prevNames : loadNames(db).catch((err) => (console.error('home names', String(err).slice(0, 160)), prevNames)),
   ])
   const rows = cards.map((list, i) => list.slice(0, lists[i][1]))
   const tail = cards.map((list, i) => list.slice(lists[i][1]))
-  return { rows, tail, covers, tierCounts, houses, designers, topics }
+  return { rows, tail, covers, tierCounts, houses, designers, topics, ...(names ? { names } : {}) }
 }
+/** The names of the value stored now (one KV read before a refresh): they are recomputed every NAMES_EVERY_MS, not on
+ *  every refresh of the page's data. */
+const storedNames = async (kv: KVNamespace) => ((await kv.get(HOME_KEY, 'json').catch(() => null)) as { v?: Partial<HomeData> } | null)?.v?.names
 /** The cron's part: compute the home page's data and the ranked Shorts feed, and store them. */
 export async function refreshHome(env: { DB: D1Database; RL: KVNamespace }): Promise<void> {
   await Promise.all([
-    (async () => swrPut(env.RL, HOME_KEY, await loadHome(env.DB, {}), HOME_KEEP_S))(),
+    (async () => swrPut(env.RL, HOME_KEY, await loadHome(env.DB, {}, await storedNames(env.RL)), HOME_KEEP_S))(),
     (async () => swrPut(env.RL, SHORTS_KEY, await loadShortsIds(env.DB), SHORTS_KEEP_S))(),
   ])
 }
@@ -593,10 +646,10 @@ async function rankedShorts(c: C, limit: number, offset: number): Promise<{ card
 app.get('/', async (c) => {
   const t = c.get('t')
   const lang = c.get('lang')
-  const [{ rows, tail, covers, tierCounts, houses, designers, topics }, guides] = await Promise.all([
+  const [{ rows, tail, covers, tierCounts, houses, designers, topics, names }, guides] = await Promise.all([
     // a stale value (the cron failed, e.g. D1 overloaded) is refreshed by a request at most once a minute site-wide: before,
     // every edge miss ran loadHome (~80k rows) again and kept D1 down
-    swr(swrCtx(c), HOME_KEY, { freshS: HOME_FRESH_S, keepS: HOME_KEEP_S, spacing: { name: 'home', everyS: 60 } }, () => loadHome(c.env.DB, c.req.raw)),
+    swr(swrCtx(c), HOME_KEY, { freshS: HOME_FRESH_S, keepS: HOME_KEEP_S, spacing: { name: 'home', everyS: 60 } }, async () => loadHome(c.env.DB, c.req.raw, await storedNames(c.env.RL))),
     // "Start here": ready guides whose results are cached (KV reads only; a guide that is not cached is left out)
     readyGuides(c, START_GUIDES.map((k) => t(k))).catch(() => []),
   ])
@@ -623,12 +676,16 @@ app.get('/', async (c) => {
     channels: (nChannels || Number(m.channels ?? 0) || INTRO_FALLBACK.channels).toLocaleString(lang),
   })
   const origin = new URL(c.req.url).origin
+  const homeQs = homeAsks(t, (names?.houses ?? []).map((h) => h.name))
   return render(c, {
     page: 'home',
     docTitle: t('site.home_title'),
     description,
     jsonLd: homeLd(origin, description, CONTACT_EMAIL || undefined),
-    children: <HomePage {...v(c)} shelves={shelves} shorts={shortsRow} latest={latest} covers={covers} tierCounts={tierCounts} houses={houses} designers={designers} topics={topics} nChannels={nChannels} guides={guides} />,
+    // the Ask button's questions (ai/entry.ts): the season of the moment, the week, a house the home page shows; the same
+    // three under the line about the site (AI_HOME_ASK)
+    ask: { kind: 'home', qs: homeQs },
+    children: <HomePage {...v(c)} shelves={shelves} shorts={shortsRow} latest={latest} covers={covers} tierCounts={tierCounts} houses={houses} designers={designers} topics={topics} names={names} nChannels={nChannels} guides={guides} pageAsk={askRow(homeAskGate(c.env), homeQs)} />,
   })
 })
 
@@ -641,6 +698,61 @@ app.get('/s/:shelf', async (c) => {
   const t = c.get('t')
   const lede = t(`home.sec.${shelf}_lede`)
   return render(c, { page: 'shelf', nav: shelf === 'runway' ? 'runway' : 'home', title: t(`home.sec.${shelf}`), docTitle: listDocTitle(c, t(`home.sec.${shelf}`), page), description: lede.startsWith('home.') ? undefined : lede, children: <ShelfPage {...v(c)} shelf={shelf} videos={videos} page={page} limit={PAGE_SIZE} /> })
+})
+
+// The home name shelves' "More" (lib/name-index.ts): every house, designer, season … worth a page, as the shelves'
+// picture tiles, a chip per kind. Rendered from one KV value the cron computes (names:idx:v1:<index>): no D1 read but the
+// layout's meta row, and edge-cached like every list. Before a pass has stored the page's value (the first hours after
+// the deploy that brings it, or after the cron stopped for INDEX.keepS), the first chip's page shows what the home page
+// has: its shelf's tiles, else its name pills; the other chips say the list is being made.
+app.get('/names/:index', async (c) => {
+  const index = c.req.param('index')
+  if (!isIndexKey(index)) return notFound(c)
+  const t = c.get('t')
+  const lang = c.get('lang')
+  const kind = kindParam(index, c.req.query('kind'))
+  const shown = kind ?? INDEX_KINDS[index][0]
+  const stored = await readIndex(c.env.RL, index)
+  let view: NameIndexView
+  let total: number | null = null
+  if (stored) {
+    const list = stored.kinds[shown] ?? []
+    const { cards, page, pages } = indexPage(list, pageParam(c.req.query('page'), INDEX.maxPage))
+    const counts = Object.fromEntries(Object.entries(stored.kinds).map(([k, l]) => [k, Array.isArray(l) ? l.length : 0]))
+    view = { index, kind: shown, counts, cards, page, pages, labelsFrom: shown === 'fashion' ? list.findIndex((x) => x.group === 'label') : -1 }
+    total = list.length
+  } else {
+    const home = kind ? null : ((await c.env.RL.get(HOME_KEY, 'json').catch(() => null)) as { v?: Partial<HomeData> } | null)?.v
+    const shelf = index === 'seasons' ? 'topics' : index
+    const tiles = Array.isArray(home?.names?.[shelf]) ? home.names[shelf] : []
+    view = { index, kind: shown, counts: null, cards: tiles, page: 1, pages: 1, labelsFrom: -1, pills: tiles.length ? undefined : (home?.[shelf] ?? []) }
+  }
+  const title = t(INDEX_TITLE[index])
+  const kindLabel = t(`names.kind.${shown}`)
+  const u = new URL(c.req.url)
+  // the page as the route reads it (a chip of this page, a page no deeper than its last): its canonical and its data
+  const canonical = canonicalUrl(u.origin, indexHref(index, kind, view.page))
+  const description = total != null ? t('desc.names', { list: kindLabel, n: total.toLocaleString(lang) }) : t(`names.lede.${index}`)
+  const lead = view.cards.find((x) => x.cover)
+  return render(c, {
+    page: 'names',
+    nav: 'home',
+    title,
+    docTitle: listDocTitle(c, title, view.page, kind ? kindLabel : undefined),
+    description,
+    canonical,
+    image: lead ? videoShareImage(lead.cover, null, title) : undefined,
+    preload: lead ? { href: thumbHi(lead.cover), srcset: thumbSet(lead.cover), sizes: THUMB_SIZES.tiles } : undefined,
+    jsonLd: nameIndexLd(u.origin, canonical, {
+      name: kind ? `${title} · ${kindLabel}` : title,
+      description,
+      total: total ?? view.cards.length,
+      first: (view.page - 1) * INDEX.page + 1,
+      items: view.cards.map((x) => ({ name: tileName(x), url: `${u.origin}/e/${encodeURIComponent(x.slug)}` })),
+      trail: [{ name: title, url: u.origin + indexHref(index) }, ...(kind ? [{ name: kindLabel, url: u.origin + indexHref(index, kind) }] : [])],
+    }),
+    children: <NameIndexPage {...v(c)} {...view} />,
+  })
 })
 
 app.get('/browse', async (c) => {
@@ -705,6 +817,7 @@ app.get('/t/:tier', async (c) => {
     q.tierCounts(c.env.DB, c.req.raw),
   ])
   const t = c.get('t')
+  const tierQs = tierAsks(t, t(`tier.short.${tier}`))
   return render(c, {
     page: 'tier',
     nav: tier === 'P' ? 'runway' : `tier:${tier}`,
@@ -712,7 +825,8 @@ app.get('/t/:tier', async (c) => {
     docTitle: listDocTitle(c, t(`tier.short.${tier}`), page, view === 'channels' ? t('tier.channels') : undefined),
     // the page's own lines: "Runway: Runway archives, fashion weeks, fairs & awards · 412 channels"
     description: `${t(`tier.short.${tier}`)}: ${t(`tier.${tier}`)} · ${t('tier.n_channels', { n: (counts[tier] ?? 0).toLocaleString(c.get('lang')) })}`,
-    children: <TierPage {...v(c)} tier={tier} view={view} videos={videos} channels={channels} nChannels={counts[tier] ?? 0} page={page} limit={limit} />,
+    ask: { kind: 'tier', subject: t(`tier.short.${tier}`), qs: tierQs },
+    children: <TierPage {...v(c)} tier={tier} view={view} videos={videos} channels={channels} nChannels={counts[tier] ?? 0} page={page} limit={limit} pageAsk={askRow(pageAskGate(c.env), tierQs)} />,
   })
 })
 
@@ -737,6 +851,7 @@ app.get('/c/:handle', async (c) => {
   // the link preview and the structured data from the channel row the page has: its picture, its YouTube address
   const image = channelShareImage(ch.api_thumbnail, name)
   const youtube = ch.handle ? `https://www.youtube.com/${ch.handle}` : `https://www.youtube.com/channel/${ch.channel_id}`
+  const chQs = name ? channelAsks(c.get('t'), name) : []
   return render(c, {
     page: 'channel',
     title: name,
@@ -745,7 +860,8 @@ app.get('/c/:handle', async (c) => {
     canonical,
     image,
     jsonLd: channelLd(u.origin, canonical, { name, description, image: image?.url, youtube }),
-    children: <ChannelPage {...v(c)} ch={ch} tab={tab} videos={videos} shorts={shorts} page={page} limit={limit} />,
+    ...(name ? { ask: { kind: 'channel' as const, subject: name, qs: chQs } } : {}),
+    children: <ChannelPage {...v(c)} ch={ch} tab={tab} videos={videos} shorts={shorts} page={page} limit={limit} pageAsk={askRow(pageAskGate(c.env), chQs)} />,
   })
 })
 
@@ -804,6 +920,9 @@ app.get('/v/:id', async (c) => {
   const share = videoShareImage(id, video.thumbnail, video.title ?? undefined)
   const channelUrl = url.origin + channelHref(video.channel_handle, video.channel_id)
   const poster = posterOn(c.env)
+  // the companion's ready questions (ai/entry.ts): from the labels the page has read already, no read of its own
+  const cg = companionGate(c.env)
+  const ready = cg === 'off' ? [] : videoQuestions({ video_id: id, content_type: video.content_type, sub_langs: video.sub_langs, entities }, c.get('t'), lang)
   return render(c, {
     page: 'watch',
     title: video.title ?? id,
@@ -831,7 +950,9 @@ app.get('/v/:id', async (c) => {
     // the poster (pages.tsx WatchPage): the picture the page shows first; with PLAYER_POSTER its biggest file
     preload: poster ? videoPosterImages(id, video.thumbnail)[0].url : thumb(id),
     scripts: ['/watch.js', '/ai.js'],
-    children: <WatchPage {...v(c)} v={video} entities={entities} related={related} origin={new URL(c.req.url).origin} poster={poster} />,
+    // the Ask button opens the companion here; where the companion is not shown, its questions about the video's subject
+    ask: { kind: 'watch', qs: ready.filter((x) => x.route === 'expert').slice(0, 3) },
+    children: <WatchPage {...v(c)} v={video} entities={entities} related={related} origin={new URL(c.req.url).origin} poster={poster} companion={cg === 'off' ? undefined : { gate: cg, qs: ready }} />,
   })
 })
 
@@ -871,6 +992,7 @@ app.get('/e/:slug', async (c) => {
   const canonical = canonicalUrl(u.origin, u.pathname + keptSearch(u.pathname, u.searchParams))
   // the link preview: the picture of the page's first video (hqdefault, which every video has), else the share card
   const lead = data.videos[0]
+  const nameQs = nameAsks(t, e.name, e.type)
   return render(c, {
     page: 'entity',
     title: e.name,
@@ -879,7 +1001,10 @@ app.get('/e/:slug', async (c) => {
     canonical,
     image: lead ? videoShareImage(lead.video_id, null, e.name) : undefined,
     jsonLd: entityLd(u.origin, canonical, { name: e.name, type: e.type, description }),
-    children: <EntityPage {...v(c)} e={e} type={type} fmt={fmt} sort={sort} data={data} page={page} limit={PAGE_SIZE} asks={askQuestions(t, e.name, e.type)} guides={entityGuides(t, e)} />,
+    ask: { kind: 'entity', subject: e.name, qs: nameQs },
+    children: (
+      <EntityPage {...v(c)} e={e} type={type} fmt={fmt} sort={sort} data={data} page={page} limit={PAGE_SIZE} asks={askQuestions(t, e.name, e.type)} guides={entityGuides(t, e)} pageAsk={askRow(pageAskGate(c.env), nameQs)} />
+    ),
   })
 })
 
@@ -1043,6 +1168,8 @@ app.get('/search', async (c) => {
     // answer's stylesheet is not in the head (nothing on the page uses it at load): FTAnswer.mount loads it and shows the
     // answer once it is there.
     scripts: query ? ['/ai.js', '/search.js'] : undefined,
+    // the Ask button: three questions about the query (the name it is, or its words), as the page's own chips
+    ...(query && askable(query) && !isQuestion(query) ? { ask: { kind: 'search' as const, subject: view.entity?.name ?? query, qs: nameAsks(t, view.entity?.name ?? query, view.entity?.type ?? null) } } : {}),
     // the first result's picture is the page's largest paint on phones and desktops: the same file its card takes (the
     // srcset and sizes of a list card, views/components.tsx)
     preload: view.videos[0] ? { href: thumbHi(view.videos[0].video_id), srcset: thumbSet(view.videos[0].video_id), sizes: THUMB_SIZES.list } : undefined,
@@ -1177,9 +1304,11 @@ app.get('/shorts/:id', async (c) => {
   })
 })
 
-/** GET /api/shorts?page=N (ranked feed) | ?c=UC…&before=ISO (one channel, older first) [&format=html] — the next
- *  page of the Shorts player (format=html: ready-made items). */
+/** GET /api/shorts?page=N (ranked feed) | ?c=UC…&before=ISO (one channel, older first), &format=html — the next page
+ *  of the Shorts player as ready-made items (public/shorts.js). The JSON form is gone (2026-12-05: nothing used it):
+ *  without format=html the answer is 404, before any read. */
 app.get('/api/shorts', async (c) => {
+  if (c.req.query('format') !== 'html') return c.json({ error: 'not_found' }, 404)
   const db = c.env.DB
   const channel = c.req.query('c') ?? ''
   const before = c.req.query('before') ?? ''
@@ -1195,15 +1324,12 @@ app.get('/api/shorts', async (c) => {
     ;({ cards, n } = await rankedShorts(c, SHORTS_PAGE, (page - 1) * SHORTS_PAGE))
   }
   cache(c, 120)
-  if (c.req.query('format') === 'html') {
-    const items = await shortsItems(db, cards)
-    const { lang, t } = v(c)
-    const parts = await Promise.all(items.map((it) => (<ShortItem {...it} lang={lang} t={t} />).toString()))
-    c.header('X-Shorts-Count', String(n))
-    c.header('X-Shorts-Before', cards.at(-1)?.published_at ?? '')
-    return c.html(parts.join(''))
-  }
-  return c.json({ videos: cards })
+  const items = await shortsItems(db, cards)
+  const { lang, t } = v(c)
+  const parts = await Promise.all(items.map((it) => (<ShortItem {...it} lang={lang} t={t} />).toString()))
+  c.header('X-Shorts-Count', String(n))
+  c.header('X-Shorts-Before', cards.at(-1)?.published_at ?? '')
+  return c.html(parts.join(''))
 })
 
 // personal pages drawn in the browser (empty for a crawler): not indexed
@@ -1225,8 +1351,8 @@ app.get('/about', async (c) => {
   const m = await q.meta(c.env.DB, c.req.raw)
   const t = c.get('t')
   const lang = c.get('lang')
-  // the intro's first lines, with the live counts (the page's own words)
-  const intro = t('about.intro', {
+  // the intro's first lines, with the live counts (the page's own words); without the agent access while it is off
+  const intro = t(accessOn(c.env) ? 'about.intro' : 'about.intro.noagents', {
     videos: bigNumber(Number(m.videos_total ?? m.videos ?? 0) || INTRO_FALLBACK.videos, lang),
     channels: (Number(m.channels ?? 0) || INTRO_FALLBACK.channels).toLocaleString(lang),
   })
@@ -1239,6 +1365,7 @@ app.get('/about', async (c) => {
       <AboutPage
         {...v(c)}
         meta={m}
+        agents={accessOn(c.env)}
       />
     ),
   })
@@ -1262,9 +1389,12 @@ app.get('/terms', (c) =>
     page: 'terms',
     nav: 'about',
     title: c.get('t')('terms.title'),
+    // desc.terms names the access for AI agents: while it is off, the line without it (on: the default, as before)
+    description: accessOn(c.env) ? undefined : previewText(c.get('t')('desc.terms.noagents'), 170),
     children: (
       <TermsPage
         {...v(c)}
+        agents={accessOn(c.env)}
       />
     ),
   }),
@@ -1308,16 +1438,6 @@ app.get('/api/video/:id', async (c) => {
   const entities = await q.videoEntities(c.env.DB, id)
   cache(c, 300)
   return c.json({ video: { ...video, sub_langs: (video.sub_langs ?? '').split(',').filter(Boolean) }, entities })
-})
-
-app.get('/api/related/:id', async (c) => {
-  const id = c.req.param('id')
-  if (!VIDEO_ID_RE.test(id)) return c.json({ error: 'bad_id' }, 400)
-  const video = await q.videoFull(c.env.DB, id)
-  if (!video) return c.json({ error: 'not_found' }, 404)
-  const videos = await q.related(c.env.DB, id, video.channel_id, 12, relatedCache(c))
-  cache(c, 300)
-  return c.json({ videos })
 })
 
 /** R2 JSON reader: subs/<id>/<lang>.json (404 if missing) or tr/<id>/<lang>.json (204 if not translated yet).
@@ -1401,7 +1521,7 @@ app.post('/api/b', async (c) => {
 })
 
 // ------------------------------------------------------------------ AI (src/ai/router.ts)
-// POST /api/translate · GET /api/summary/:id · POST /api/ask-video · POST /api/ask · GET /ask (page)
+// POST /api/translate · POST /api/ask-video · POST /api/agent · GET /ask (page)
 
 app.route('/', aiRouter(render))
 

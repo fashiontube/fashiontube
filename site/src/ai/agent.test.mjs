@@ -567,6 +567,13 @@ test('answer: kind, Play all (a guide for lab-shaped questions, else the cited v
     normalizeMessages([{ role: 'user', content: 'A' }, { role: 'assistant', content: 'a [w:A]' }, { role: 'user', content: 'B' }, { role: 'user', content: 'C' }]).map((m) => m.content),
     ['A', 'a', 'C'],
   )
+  // the last MAX_HISTORY (8) messages + the question by default; `max` keeps more or fewer, still starting with a question
+  const long = Array.from({ length: 41 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `m${i}` }))
+  assert.equal(normalizeMessages(long).length, 9)
+  assert.deepEqual(normalizeMessages(long, 40).map((m) => m.content), long.map((m) => m.content))
+  assert.equal(normalizeMessages(long, 12).length, 13)
+  assert.equal(normalizeMessages(long, 12)[0].role, 'user')
+  assert.deepEqual(normalizeMessages(long, 0).map((m) => m.content), ['m40'])
 })
 
 test('stream: each block is handed on as it closes; a cut-off reply keeps its body', () => {

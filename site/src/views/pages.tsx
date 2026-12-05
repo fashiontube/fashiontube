@@ -5,7 +5,9 @@ import { CONTACT_EMAIL, OPERATOR_NAME } from '../lib/contact'
 import type { Channel, Entity, ShortCard as ShortRow, TierStat, VideoCard, VideoEntity, VideoFull } from '../lib/db'
 import { CHANNEL_MAX_PAGE, codeName, compact, jsonForScript, previewText, shortDate, thumb, thumbShort } from '../lib/format'
 import { videoPosterImages } from '../lib/seo'
+import type { Ready } from '../ai/entry'
 import {
+  AiSpark,
   Avatar,
   ChannelRow,
   channelHref,
@@ -16,6 +18,9 @@ import {
   type GuideCardData,
   Icon,
   LaterButton,
+  NameGrid,
+  NameTiles,
+  PageAskRow,
   PageHead,
   Pager,
   rich,
@@ -32,8 +37,21 @@ import {
   VideoTags,
 } from './components'
 import { KeyList, MoreRows } from './layout'
+import { type HomeNames, NAMES_MIN } from '../lib/home-names'
+import { INDEX, type IndexCard, type IndexKey, indexHref, INDEX_KEYS, INDEX_KINDS } from '../lib/name-index'
 
 // ------------------------------------------------------------------ home
+
+/** The page's own questions in its flow (index.tsx askRow; ai/entry.ts): the switch's gate and the questions. */
+export type PageAskData = { gate: 'on' | 'preview'; qs: { id: string; q: string }[] }
+
+/** The name shelves in page order: picture tiles from `names`, else the pills of the stored lists (a value from before);
+ *  "More" opens the shelf's index page (lib/name-index.ts). */
+const NAME_SHELVES = [
+  { key: 'houses', title: 'home.top_houses', index: 'houses' },
+  { key: 'designers', title: 'home.top_designers', index: 'designers' },
+  { key: 'topics', title: 'home.top_topics', index: 'seasons' },
+] as const
 
 /** A curated home shelf (index.tsx builds them from db.HOME_SECTIONS; key = i18n home.sec.<key>). */
 export type HomeShelf = { key: string; href: string; videos: VideoCard[]; lede?: boolean }
@@ -48,9 +66,13 @@ export const HomePage = (
     houses: Entity[]
     designers: Entity[]
     topics: Entity[]
+    /** the name shelves (lib/home-names.ts); missing in values stored before 2026-11-29: the pills above stand in */
+    names?: HomeNames
     nChannels: number
     /** "Start here": ready guides whose results are cached (index.tsx; no model call at render) */
     guides?: GuideCardData[]
+    /** the Ask button's three questions under the line about the site (AI_HOME_ASK; ai/entry.ts homeAsks) */
+    pageAsk?: PageAskData
   },
 ) => {
   const { t, lang } = p
@@ -70,6 +92,7 @@ export const HomePage = (
       <p class="home__intro">
         <a href="/about">{t('site.description')}</a>
       </p>
+      {p.pageAsk && <PageAskRow kind="home" label={t('fq.kicker')} qs={p.pageAsk.qs} gate={p.pageAsk.gate} t={t} />}
       {p.guides && p.guides.length >= 3 && (
         <section class="section start-here" id="start-here" aria-labelledby="start-here-title">
           <div class="section__head">
@@ -116,21 +139,22 @@ export const HomePage = (
       ) : (
         <Empty>{t('home.empty')}</Empty>
       )}
-      {p.houses.length > 0 && (
-        <Section title={t('home.top_houses')}>
-          <EntityChips entities={p.houses} t={t} showType={false} />
-        </Section>
-      )}
-      {p.designers.length > 0 && (
-        <Section title={t('home.top_designers')}>
-          <EntityChips entities={p.designers} t={t} showType={false} />
-        </Section>
-      )}
-      {p.topics.length > 0 && (
-        <Section title={t('home.top_topics')}>
-          <EntityChips entities={p.topics} t={t} />
-        </Section>
-      )}
+      {NAME_SHELVES.map(({ key, title, index }) => {
+        const tiles = p.names?.[key] ?? []
+        if (tiles.length >= NAMES_MIN)
+          return (
+            <Section title={t(title)} href={indexHref(index)} more={t('home.more')} id={`names-${key}`}>
+              <NameTiles names={tiles} lang={lang} t={t} kind={key === 'topics'} />
+            </Section>
+          )
+        return (
+          p[key].length > 0 && (
+            <Section title={t(title)} href={indexHref(index)} more={t('home.more')}>
+              <EntityChips entities={p[key]} t={t} showType={key === 'topics'} />
+            </Section>
+          )
+        )
+      })}
       <Section title={t('home.browse')} lede={t('site.tagline', { n: p.nChannels.toLocaleString(lang) })} href="/browse" more={t('nav.browse_az')} id="tiers">
         <TierTiles covers={p.covers} counts={p.tierCounts} t={t} />
       </Section>
@@ -150,6 +174,20 @@ export const BrowsePage = (
   return (
     <div class="browse-page">
       <PageHead title={t('browse.title')} meta={t('browse.lede')} />
+      {/* the name index pages (lib/name-index.ts), the home name shelves' "More": on every screen and first, as
+          the rail has no place for them */}
+      <Section title={t('browse.names')} id="browse-names">
+        <ul class="sheet-list more-rows names-rows">
+          {INDEX_KEYS.map((index) => (
+            <li>
+              <a class="sheet-list__row names-rows__row" href={indexHref(index)}>
+                <span>{t(INDEX_TITLE[index])}</span>
+                <Icon.chevRight />
+              </a>
+            </li>
+          ))}
+        </ul>
+      </Section>
       <div class="browse-page__more">
         <h2 class="section__title browse-page__heading">{t('browse.more')}</h2>
         <MoreRows
@@ -188,7 +226,7 @@ export const LivePage = (p: V & { live: VideoCard[]; upcoming: VideoCard[]; arch
 
 // ------------------------------------------------------------------ tier
 
-export const TierPage = (p: V & { tier: string; view: 'videos' | 'channels'; videos: VideoCard[]; channels: Channel[]; nChannels: number; page: number; limit: number }) => {
+export const TierPage = (p: V & { tier: string; view: 'videos' | 'channels'; videos: VideoCard[]; channels: Channel[]; nChannels: number; page: number; limit: number; pageAsk?: PageAskData }) => {
   const { t, lang, tier } = p
   const base = `/t/${tier}${p.view === 'channels' ? '?view=channels' : ''}`
   return (
@@ -202,6 +240,7 @@ export const TierPage = (p: V & { tier: string; view: 'videos' | 'channels'; vid
           ]}
         />
       </PageHead>
+      {p.pageAsk && <PageAskRow kind="tier" label={t('entity.ask_about', { name: t(`tier.short.${tier}`) })} qs={p.pageAsk.qs} gate={p.pageAsk.gate} t={t} />}
       {/* the list's heading, for the outline (the cards' titles are h3) */}
       <h2 class="visually-hidden">{p.view === 'videos' ? t('tier.videos') : t('tier.channels')}</h2>
       {p.view === 'videos' ? (
@@ -233,7 +272,7 @@ export function channelDescription(ch: Channel, t: V['t'], lang: V['lang']): str
   return previewText(`${facts.join(' · ')}${more ? `${isChinese(lang) ? '。' : '. '}${more}` : ''}`, 170)
 }
 
-export const ChannelPage = (p: V & { ch: Channel; tab: 'videos' | 'shorts'; videos: VideoCard[]; shorts: VideoCard[]; page: number; limit: number }) => {
+export const ChannelPage = (p: V & { ch: Channel; tab: 'videos' | 'shorts'; videos: VideoCard[]; shorts: VideoCard[]; page: number; limit: number; pageAsk?: PageAskData }) => {
   const { t, lang, ch } = p
   const base = channelHref(ch.handle, ch.channel_id)
   const feed = `c=${encodeURIComponent(ch.channel_id)}` // the Shorts player continues with this channel's Shorts
@@ -280,6 +319,7 @@ export const ChannelPage = (p: V & { ch: Channel; tab: 'videos' | 'shorts'; vide
               <Icon.external />
             </a>
           </div>
+          {p.pageAsk && <PageAskRow kind="channel" label={t('entity.ask_about', { name: ch.name ?? ch.handle ?? '' })} qs={p.pageAsk.qs} gate={p.pageAsk.gate} t={t} />}
         </div>
       </div>
       {p.tab === 'shorts' || p.shorts.length > 0 ? (
@@ -331,7 +371,43 @@ export const posterOn = (env: { PLAYER_POSTER?: string }) => (env.PLAYER_POSTER 
  *  with the poster, public/watch.js makes the frame of the <noscript> when the visitor presses play. */
 const PLAYER_ALLOW = 'accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; picture-in-picture; web-share'
 
-export const WatchPage = (p: V & { v: VideoFull; entities: VideoEntity[]; related: VideoCard[]; origin: string; poster?: boolean }) => {
+/** The watch page's companion (ai/entry.ts): the video's ready questions and the field for one's own, one strip. Drawn in
+ *  two places, of which the layout shows one (app.css): under the title block where the page is one column (phones,
+ *  tablets, the foldable open), at the top of the side column where the side stands beside the player (from 1180 px),
+ *  so the answer opens beside the video that keeps playing. public/ai.js puts the answer panel in the one on screen.
+ *  gate "preview": hidden until public/app.js finds the preview cookie (the page is edge-cached, the same for everyone). */
+export type CompanionData = { gate: 'on' | 'preview'; qs: Ready[] }
+const Companion = ({ t, c, slot }: Pick<V, 't'> & { c: CompanionData; slot: 'main' | 'side' }) => (
+  <section class={`companion companion--${slot}`} data-companion={slot} data-ai-gate={c.gate} data-close={t('nav.close')} hidden={c.gate === 'preview'} aria-labelledby={`cq-title-${slot}`}>
+    <h2 class="companion__title" id={`cq-title-${slot}`}>
+      <AiSpark size={16} />
+      {t('cq.title')}
+    </h2>
+    {c.qs.length > 0 && (
+      <ul class="companion__qs ask-row__chips">
+        {c.qs.map((x) => (
+          <li>
+            <button class="ask-chip companion__q" type="button" data-q={x.q} data-qid={x.id} data-route={x.route} aria-expanded="false">
+              {x.q}
+            </button>
+          </li>
+        ))}
+      </ul>
+    )}
+    <form class="companion__ask" data-companion-form>
+      <label class="visually-hidden" for={`cq-in-${slot}`}>
+        {t('cq.own_label')}
+      </label>
+      <input id={`cq-in-${slot}`} class="companion__input" type="text" name="q" maxlength={500} placeholder={t('cq.own_ph')} autocomplete="off" enterkeyhint="send" required />
+      <button class="companion__send ask-btn" type="submit">
+        <span class="ask-btn__sheen" aria-hidden="true"></span>
+        {t('cq.send')}
+      </button>
+    </form>
+  </section>
+)
+
+export const WatchPage = (p: V & { v: VideoFull; entities: VideoEntity[]; related: VideoCard[]; origin: string; poster?: boolean; companion?: CompanionData }) => {
   const { t, lang, v } = p
   const subLangs = (v.sub_langs ?? '').split(',').filter(Boolean)
   const orig = subLangs[0] ?? null
@@ -445,6 +521,7 @@ export const WatchPage = (p: V & { v: VideoFull; entities: VideoEntity[]; relate
             </a>
           </span>
         </div>
+        {p.companion && <Companion t={t} c={p.companion} slot="main" />}
 
         {/* 11-29 (the info took most of a phone screen): one line of facts, a peek row of the tags and two lines of
             the description; the grouped tags, the summary and the full description open with "More", as on YouTube. */}
@@ -481,8 +558,9 @@ export const WatchPage = (p: V & { v: VideoFull; entities: VideoEntity[]; relate
         {/* data-auto-summary="off": no AI summary is generated on page load (v2 labels have no summaries;
             on-demand summaries are a later feature). The panel keeps "Ask about this video". Not hidden: its box holds
             the height ai.js fills (app.css .ai-panel), so nothing below moves when it does; without scripts it is not
-            shown. */}
-        <section id="ai-panel" class="ai-panel" data-auto-summary="off"></section>
+            shown. With the companion it is gone (the companion has the field), except under the preview switch, where
+            it stays for everyone without the preview cookie (data-ai-fallback: public/app.js hides it for the rest). */}
+        {(!p.companion || p.companion.gate === 'preview') && <section id="ai-panel" class="ai-panel" data-auto-summary="off" data-ai-fallback={p.companion ? '' : undefined}></section>}
 
         <section class="transcript" id="transcript" hidden={!subLangs.length}>
           <div class="transcript__toolbar">
@@ -499,6 +577,7 @@ export const WatchPage = (p: V & { v: VideoFull; entities: VideoEntity[]; relate
       </div>
 
       <aside class="watch__side">
+        {p.companion && <Companion t={t} c={p.companion} slot="side" />}
         {p.related.length > 0 && (
           <Section title={t('video.related')}>
             <div data-bh-src="related" data-bh-key={p.v.video_id}>
@@ -527,6 +606,85 @@ export const ShelfPage = (p: V & { shelf: string; videos: VideoCard[]; page: num
       <h2 class="visually-hidden">{t('search.videos')}</h2>
       {p.videos.length ? <VideoGrid videos={p.videos} lang={lang} t={t} lead /> : <Empty>{t('home.empty')}</Empty>}
       <Pager base={`/s/${p.shelf}`} page={p.page} hasNext={p.videos.length === p.limit} t={t} />
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ name index pages (/names/<index>, the name shelves' "More")
+
+/** Each index page's title: the home shelf's own heading. */
+export const INDEX_TITLE: Record<IndexKey, string> = { houses: 'home.top_houses', designers: 'home.top_designers', seasons: 'home.top_topics' }
+
+export type NameIndexView = {
+  index: IndexKey
+  /** the chip shown: the page's first kind when there is no ?kind= */
+  kind: string
+  /** names per kind; null while nothing is stored yet (the page shows what it has: `cards` or `pills`, no chips) */
+  counts: Record<string, number> | null
+  /** this page's tiles */
+  cards: IndexCard[]
+  page: number
+  pages: number
+  /** the fashion list: where the clothing brands begin in the whole list (-1: no such heading) */
+  labelsFrom: number
+  /** nothing stored and no tiles on the home page either: the home page's name pills, as a plain list */
+  pills?: Entity[]
+}
+
+/** A name index page: the shelf's title and order, a chip per kind (its count), the tiles in the browse grid, pages. The
+ *  fashion list draws a heading where the other clothing brands begin (and at the top of a page that goes on with them);
+ *  the houses before them need none, the chip names them. */
+export const NameIndexPage = (p: V & NameIndexView) => {
+  const { t, lang } = p
+  const title = t(INDEX_TITLE[p.index])
+  const kinds = INDEX_KINDS[p.index].filter((k) => k === p.kind || (p.counts?.[k] ?? 0) > 0)
+  const first = (p.page - 1) * INDEX.page
+  // the page's tiles in runs: the fashion list's houses, then its clothing brands under their heading; else one run
+  const at = p.labelsFrom > 0 ? Math.min(Math.max(p.labelsFrom - first, 0), p.cards.length) : -1
+  const runs =
+    at < 0
+      ? [{ heading: null, cards: p.cards }]
+      : [
+          { heading: null, cards: p.cards.slice(0, at) },
+          { heading: t('names.group.label'), cards: p.cards.slice(at) },
+        ].filter((r) => r.cards.length)
+  return (
+    <div class="names-page">
+      <PageHead title={title} meta={t(`names.lede.${p.index}`)} />
+      {p.counts && kinds.length > 1 && (
+        <nav class="scroller sr-bar names-kinds" aria-label={title} data-scroll>
+          <ScrollArrow dir={-1} t={t} />
+          <div class="sr-bar__track" data-scroll-track>
+            {kinds.map((k) => (
+              <a class={k === p.kind ? 'chip is-active' : 'chip'} href={indexHref(p.index, k)} aria-current={k === p.kind ? 'page' : undefined}>
+                {t(`names.kind.${k}`)}
+                <span class="chip__count">{(p.counts?.[k] ?? 0).toLocaleString(lang)}</span>
+              </a>
+            ))}
+          </div>
+          <ScrollArrow dir={1} t={t} />
+        </nav>
+      )}
+      {p.cards.length ? (
+        runs.map((r) =>
+          r.heading ? (
+            <Section title={r.heading}>
+              <NameGrid names={r.cards} lang={lang} t={t} />
+            </Section>
+          ) : (
+            <>
+              {/* the list's heading, for the outline (the tiles carry no heading of their own) */}
+              <h2 class="visually-hidden">{t(`names.kind.${p.kind}`)}</h2>
+              <NameGrid names={r.cards} lang={lang} t={t} />
+            </>
+          ),
+        )
+      ) : p.pills?.length ? (
+        <EntityChips entities={p.pills} t={t} showType={p.index === 'seasons'} />
+      ) : (
+        <Empty>{t('names.empty')}</Empty>
+      )}
+      <Pager base={indexHref(p.index, p.kind)} page={p.page} hasNext={p.page < p.pages} max={p.pages} t={t} order="rank" />
     </div>
   )
 }
@@ -717,9 +875,18 @@ const ABOUT_SECTIONS: Sec[] = [
   { key: 'about.local', ps: ['p'] },
 ]
 
+/** Where About and Terms name the access for AI agents, the wording while AGENT_ACCESS is off: the same text without it
+ *  (`<key>.noagents`), so the switch restores every page as it was. agents: the switch (access/switch.ts). */
+const noAgents = (agents: boolean | undefined, key: string) => (agents === false ? `${key}.noagents` : key)
+/** The sections with the paragraphs that name the access swapped for their wording without it (agents off). */
+const withoutAgents = (list: Sec[], agents: boolean | undefined, keys: string[]) =>
+  agents === false ? list.map((s) => ({ ...s, ps: s.ps.map((k) => (keys.includes(`${s.key}.${k}`) ? `${k}.noagents` : k)) })) : list
+
+/** `agents` false: AGENT_ACCESS is off, the page does not offer the access (noAgents). */
 export const AboutPage = (
   p: V & {
     meta: Record<string, string>
+    agents?: boolean
   },
 ) => {
   const { t, lang, meta } = p
@@ -730,12 +897,12 @@ export const AboutPage = (
     agents: <a href="/agents">fashiontube.org/agents</a>,
     privacy: <a href="/privacy">{t('terms.privacy_link')}</a>,
   }
-  let sections = ABOUT_SECTIONS
+  let sections = withoutAgents(ABOUT_SECTIONS, p.agents, ['about.use.p', 'about.free.p'])
   return (
     <div class="about">
       <PageHead title={t('about.title')} />
       <div class="prose">
-        <p>{t('about.intro', { videos: bigNumber(videos, lang), channels: channels.toLocaleString(lang) })}</p>
+        <p>{t(noAgents(p.agents, 'about.intro'), { videos: bigNumber(videos, lang), channels: channels.toLocaleString(lang) })}</p>
         <Sections t={t} list={sections} links={links} />
         <ContactSection t={t} />
         <p>{t('footer.disclaimer')}</p>
@@ -774,7 +941,7 @@ export const AboutPage = (
 // ------------------------------------------------------------------ legal (/privacy, /terms)
 
 /** Date shown at the top of both legal pages; bump it whenever their text changes. */
-export const LEGAL_UPDATED = '2026-11-29'
+export const LEGAL_UPDATED = '2026-12-05' // the Terms without the agent access while it is paused
 
 const LEGAL_LINKS = {
   ytTerms: 'https://www.youtube.com/t/terms',
@@ -799,8 +966,8 @@ const LegalSection = ({ title, children }: { title: string; children?: Child }) 
 )
 
 /** One titled section of About / Privacy / Terms: i18n `<key>.h` and the paragraphs `<key>.<p>`. `mail` names one more
- *  paragraph that needs the contact address ({email}); it is left out while CONTACT_EMAIL is empty. */
-type Sec = { key: string; ps: string[]; mail?: string }
+ *  paragraph (or several) that needs the contact address ({email}); left out while CONTACT_EMAIL is empty. */
+type Sec = { key: string; ps: string[]; mail?: string | string[] }
 
 const mailLink = (email: string) => <a href={`mailto:${email}`}>{email}</a>
 
@@ -812,7 +979,7 @@ const Sections = ({ t, list, links, after = {} }: { t: V['t']; list: Sec[]; link
     <>
       {list.map((s) => (
         <LegalSection title={t(`${s.key}.h`)}>
-          {[...s.ps, ...(s.mail && CONTACT_EMAIL ? [s.mail] : [])].map((k) => (
+          {[...s.ps, ...(s.mail && CONTACT_EMAIL ? [s.mail].flat() : [])].map((k) => (
             <>
               <p>{rich(t(`${s.key}.${k}`), parts)}</p>
               {after[`${s.key}.${k}`]}
@@ -854,7 +1021,7 @@ const PRIVACY_SECTIONS: Sec[] = [
   { key: 'privacy.host', ps: ['p', 'rum'] },
   { key: 'privacy.none', ps: ['p'] },
   { key: 'privacy.kids', ps: ['p'] },
-  { key: 'privacy.eu', ps: ['p'], mail: 'ask' },
+  { key: 'privacy.eu', ps: ['p', 'basis', 'ai', 'complain'], mail: 'ask' },
   { key: 'privacy.clear', ps: ['p'] },
   { key: 'privacy.change', ps: ['p'] },
 ]
@@ -872,12 +1039,13 @@ export const PrivacyPage = (
   }
   let sections = PRIVACY_SECTIONS
   let updated = LEGAL_UPDATED
+  const after: Record<string, Child> = {}
   return (
     <div class="legal">
       <PageHead title={t('privacy.title')} meta={t('legal.updated', { date: updated })} />
       <div class="prose">
         <p>{t('privacy.intro')}</p>
-        <Sections t={t} list={sections} links={links} />
+        <Sections t={t} list={sections} links={links} after={after} />
         <ContactSection t={t} operator />
         <p class="muted">{t('privacy.marks')}</p>
         <p class="legal-links">{rich(t('legal.see_also'), { a: <a href="/terms">{t('nav.terms')}</a>, b: <a href="/about">{t('nav.about')}</a> })}</p>
@@ -893,7 +1061,7 @@ const TERMS_SECTIONS: Sec[] = [
   { key: 'terms.ai', ps: ['p'] },
   { key: 'terms.fair', ps: ['p'] },
   { key: 'terms.api', ps: ['p'] },
-  { key: 'terms.owners', ps: ['p'], mail: 'remove' },
+  { key: 'terms.owners', ps: ['p'], mail: ['remove', 'copyright'] },
   { key: 'terms.asis', ps: ['p'] },
   { key: 'terms.change', ps: ['p'] },
   { key: 'terms.law', ps: ['p'] },
@@ -901,6 +1069,7 @@ const TERMS_SECTIONS: Sec[] = [
 
 export const TermsPage = (
   p: V & {
+    agents?: boolean
   },
 ) => {
   const { t } = p
@@ -909,14 +1078,17 @@ export const TermsPage = (
     privacy: <a href="/privacy">{t('terms.privacy_link')}</a>,
     agents: <a href="/agents">fashiontube.org/agents</a>,
   }
-  let sections = TERMS_SECTIONS
+  // agents off (AGENT_ACCESS): the intro without the access, and its section says it is paused (the rule against copying
+  // the library in bulk stays, for the website)
+  const AGENT_PS = ['terms.api.p']
+  let sections = withoutAgents(TERMS_SECTIONS, p.agents, AGENT_PS)
   let updated = LEGAL_UPDATED
   const after: Record<string, Child> = {}
   return (
     <div class="legal">
       <PageHead title={t('terms.title')} meta={t('legal.updated', { date: updated })} />
       <div class="prose">
-        <p>{t('terms.intro')}</p>
+        <p>{t(noAgents(p.agents, 'terms.intro'))}</p>
         <Sections t={t} list={sections} links={links} after={after} />
         <ContactSection t={t} operator />
         <p>{rich(t('terms.privacy'), links)}</p>

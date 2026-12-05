@@ -10,11 +10,14 @@
 //            the limit card FTAnswer put there: when more answers come, your own AI); without
 //            FTAnswer the chips stay plain links to /ask?q= and a question gets that link. Every answer counts against
 //            the viewer's daily AI limit (unless cached), so nothing is mounted for keywords without a tap.
+//            Counted (anonymous daily totals, beacon.js, since 2026-12-04, as the page's own questions elsewhere): the
+//            Ask chips came into view (ps:search, once a page view), one tapped (pq:search).
 //   late     #search-late (the page's vector search timed out): GET /api/search/semantic?q=&tier=&channel= waits for
 //            the query vector and returns the cards the page does not show yet; they appear as "More matches". A page
 //            with no result renders its "Nothing in the library" line hidden ([data-late-empty]): it is shown only
 //            when no late card came (none found, or the request failed).
 import { uiLang } from './i18n.js'
+import { track } from './beacon.js'
 
 const box = document.getElementById('search-answer')
 let current = null // the mounted answer: {abort()}
@@ -121,7 +124,9 @@ if (box) {
   // a chip opens the answer in place (a plain link to /ask without the panel, or with a modifier key)
   box.addEventListener('click', (e) => {
     const chip = e.target.closest?.('.ask-chip[data-ask]')
-    if (!chip || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return
+    if (!chip || e.button) return
+    track({ t: 'a', k: 'pq:search' }) // a question asked (in place, or on /ask in a new tab)
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
     if (!window.FTAnswer?.mount) return
     e.preventDefault()
     open(chip.dataset.ask, chip)
@@ -132,6 +137,19 @@ if (box) {
   // a question reads as a request for an answer; keywords (also a thin page: its first chip is drawn as the main offer,
   // app.css) wait for a tap: an answer is never spent without one
   if (mode === 'auto') afterPaint(() => open(q, null))
+  // the chips shown: once a page view, when most of their row first comes into view
+  const row = box.querySelector('.ask-row')
+  if (row && mode !== 'auto' && 'IntersectionObserver' in window) {
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((en) => en.isIntersecting)) return
+        io.disconnect()
+        track({ t: 'a', k: 'ps:search' })
+      },
+      { threshold: 0.6 },
+    )
+    io.observe(row)
+  }
 }
 
 // ---------------------------------------------------------------- late semantic results ("More matches")

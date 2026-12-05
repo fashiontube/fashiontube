@@ -40,6 +40,10 @@ export type ReportFigures = {
   clicks: number
   clicksSearch: number
   clicksRelated: number
+  /** the AI's entrances (ai/entry.ts ENTRY_KEYS, summed over the kinds of page): the companion shown / its ready
+   *  questions tapped / own questions sent; the Ask button opened / its ready questions tapped / own questions sent; the
+   *  ring's label shown / tapped; the page's own questions (and the search page's Ask chips) shown / tapped */
+  entries?: { cs: number; cq: number; co: number; fo: number; fq: number; ft: number; fs: number; fl: number; ps: number; pq: number }
   refreshed: number
   ytUnits: number
   alerts: number
@@ -74,6 +78,7 @@ export const OPERATOR_TEXT: Record<ReportLang, OperatorText> = {
           ? `Vectors: ${count(f.vectors, 'unreadable')} (${f.switching.read}, in use); new index ${f.switching.write} ${count(f.switching.vectors, 'unreadable')}, ${f.embedded} added yesterday`
           : `Vectors: ${count(f.vectors, 'unreadable')}, ${f.embedded} added yesterday`,
         `Visitors: ${f.plays} plays (${f.playedVideos} videos, ${f.watchMinutes} min in all), ${f.clicks} clicks (search ${f.clicksSearch}, related ${f.clicksRelated})`,
+        ...(f.entries ? [`AI entrances: under videos shown ${f.entries.cs}, ready questions tapped ${f.entries.cq}, own questions ${f.entries.co}; Ask button opened ${f.entries.fo}, ready questions tapped ${f.entries.fq}, own questions ${f.entries.ft}; its label shown ${f.entries.fs}, tapped ${f.entries.fl}; questions in the page shown ${f.entries.ps}, tapped ${f.entries.pq}`] : []),
         `Refreshed ${f.refreshed}`,
         `YouTube quota used: ${f.ytUnits}`,
         `Alerts sent: ${f.alerts}`,
@@ -101,6 +106,7 @@ export const OPERATOR_TEXT: Record<ReportLang, OperatorText> = {
           ? `向量库 ${count(f.vectors, '读不到')} 条（${f.switching.read}，在用）；新库 ${f.switching.write} ${count(f.switching.vectors, '读不到')} 条，昨天新增 ${f.embedded}`
           : `向量库 ${count(f.vectors, '读不到')} 条，昨天新增 ${f.embedded}`,
         `用户行为：播放 ${f.plays} 次（${f.playedVideos} 条视频，共 ${f.watchMinutes} 分钟），点击 ${f.clicks} 次（搜索 ${f.clicksSearch}、相关 ${f.clicksRelated}）`,
+        ...(f.entries ? [`AI 入口：视频下的问题被看到 ${f.entries.cs} 次，点现成问题 ${f.entries.cq}、自己问 ${f.entries.co}；提问按钮打开 ${f.entries.fo} 次，点现成问题 ${f.entries.fq}、自己问 ${f.entries.ft}；按钮旁的问题弹出 ${f.entries.fs} 次、被点 ${f.entries.fl} 次；页面里的问题被看到 ${f.entries.ps} 次、被点 ${f.entries.pq} 次`] : []),
         `数据刷新 ${f.refreshed} 条`,
         `YouTube 配额用了 ${f.ytUnits}`,
         `报警 ${f.alerts} 次`,
@@ -133,6 +139,18 @@ async function streak(env: NotifyEnv, kind: string, bad: boolean): Promise<numbe
   return cur + 1
 }
 
+/** The AI's entrances of one day, per kind (bh_click_day rows k -> n; the Ask button's are per kind of page, summed
+ *  here); undefined on a day nothing was counted, so the report keeps its lines as before. */
+export function entryTotals(rows: { a: string; b: number }[]) {
+  if (!rows.length) return undefined
+  const t = { cs: 0, cq: 0, co: 0, fo: 0, fq: 0, ft: 0, fs: 0, fl: 0, ps: 0, pq: 0 }
+  for (const r of rows) {
+    const k = String(r.a).split(':')[0] as keyof typeof t
+    if (k in t) t[k] += Number(r.b) || 0
+  }
+  return t
+}
+
 export async function dailyReport(env: NotifyEnv & IndexBindings & ProfileVars & { INGEST_SHORTS?: string }, now = new Date()): Promise<boolean> {
   const hour = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(now))
   if (hour < REPORT_HOUR_ET) return false
@@ -144,12 +162,15 @@ export async function dailyReport(env: NotifyEnv & IndexBindings & ProfileVars &
   const usd = (n('ai_in') * PRICE_IN + n('ai_out') * PRICE_OUT) / 1e6
   // The three data layers, so the operator sees every morning that data is really piling up: labels (above), vectors,
   // and what visitors did yesterday. Both behavior reads are a primary-key range on one day.
-  const [w, c] = await env.DB.batch<{ a: number | null; b: number | null; c: number | null }>([
+  // (the AI's entrances are rows of bh_click_day too, src 'ai': counted apart, not as clicks; the same range of one day)
+  const [w, c, e] = await env.DB.batch<{ a: number | null; b: number | null; c: number | null }>([
     env.DB.prepare(`SELECT COUNT(*) AS a, SUM(plays) AS b, SUM(watch_s) AS c FROM bh_video_day WHERE day = ?1`).bind(day),
-    env.DB.prepare(`SELECT SUM(n) AS a, SUM(CASE WHEN src = 'search' THEN n END) AS b, SUM(CASE WHEN src = 'related' THEN n END) AS c FROM bh_click_day WHERE day = ?1`).bind(day),
+    env.DB.prepare(`SELECT SUM(CASE WHEN src <> 'ai' THEN n END) AS a, SUM(CASE WHEN src = 'search' THEN n END) AS b, SUM(CASE WHEN src = 'related' THEN n END) AS c FROM bh_click_day WHERE day = ?1`).bind(day),
+    env.DB.prepare(`SELECT k AS a, SUM(n) AS b, NULL AS c FROM bh_click_day WHERE day = ?1 AND src = 'ai' GROUP BY k`).bind(day),
   ]).catch(() => [])
   const wr = w?.results?.[0]
   const cr = c?.results?.[0]
+  const entries = entryTotals((e?.results ?? []) as unknown as { a: string; b: number }[])
   // vectors: the index queries use; while AI_EMBED_WRITE differs (a model switch), also the one being filled
   const count = async (ix: Vectorize | undefined) => (ix ? await ix.describe().then((d) => (d as { vectorCount?: number }).vectorCount ?? null, () => null) : null)
   const rp = readProfile(env)
@@ -177,6 +198,7 @@ export async function dailyReport(env: NotifyEnv & IndexBindings & ProfileVars &
     clicks: cr?.a ?? 0,
     clicksSearch: cr?.b ?? 0,
     clicksRelated: cr?.c ?? 0,
+    ...(entries ? { entries } : {}),
     refreshed: n('refreshed'),
     ytUnits: n('yt_units'),
     alerts: n('alerts'),

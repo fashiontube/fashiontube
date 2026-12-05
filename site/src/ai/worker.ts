@@ -1,6 +1,7 @@
 // Worker entry (wrangler.jsonc "main"): the Hono app for requests + the cron for the embedding job, the daily
 // update (src/ingest/ingest.ts: RSS discovery, videos.list, Workers AI labels, D1 rows, 30-day refresh; off until
-// INGEST_ENABLED=1) and, after them, the sitemap (src/lib/sitemap.ts; SITEMAP_ENABLED "0" = off).
+// INGEST_ENABLED=1) and, after them, the sitemap (src/lib/sitemap.ts; SITEMAP_ENABLED "0" = off) and the name index
+// pages (src/lib/name-index.ts; NAME_INDEX_ENABLED "0" = off).
 // index.tsx stays a plain Hono app (default export); this file only adds `scheduled`.
 // Cron: "*/5 * * * *" in wrangler.jsonc ("triggers"). Each run embeds
 // up to AI_EMBED_CRON_N videos (default 250) under the daily cap AI_EMBED_DAILY_MAX with the write profile
@@ -15,6 +16,7 @@ import { pruneBehavior } from '../lib/behavior'
 import { scheduledEmbed } from './embed'
 import { sweepAuth } from '../account/auth'
 import { D1_BUSY, scheduledSitemap } from '../lib/sitemap'
+import { scheduledNameIndex } from '../lib/name-index'
 import type { AiBindings } from './types'
 
 /** The 04:00–04:04 America/New_York cron run also deletes behavior aggregates older than 13 months (and old ingest memory). */
@@ -67,17 +69,21 @@ export default {
       })
     ctx.waitUntil(ingest)
     // the sitemap (lib/sitemap.ts): a bounded slice, after the daily update's own work and the other jobs of this run;
-    // not when one of them met D1 refusing work, the daily update found an earlier run still going, or the run is late
+    // not when one of them met D1 refusing work, the daily update found an earlier run still going, or the run is late.
+    // Then the name index pages (lib/name-index.ts), under the same conditions, and not when the sitemap met D1 refusing
+    // work: one bounded job on D1 at a time.
     ctx.waitUntil(
-      Promise.all([ingest, home, embed])
-        .then(([i, homeErr, embedErr]) =>
-          scheduledSitemap(env, {
-            startedMs: ctrl.scheduledTime,
-            refused: [i.error, homeErr, embedErr].some((m) => !!m && D1_BUSY.test(m)),
-            busy: i.rep?.skipped === 'busy',
-          }),
+      Promise.all([ingest, home, embed]).then(async ([i, homeErr, embedErr]) => {
+        const after = {
+          startedMs: ctrl.scheduledTime,
+          refused: [i.error, homeErr, embedErr].some((m) => !!m && D1_BUSY.test(m)),
+          busy: i.rep?.skipped === 'busy',
+        }
+        const sitemap = await scheduledSitemap(env, after).catch((err) => (console.error('sitemap', msgOf(err).slice(0, 200)), undefined))
+        await scheduledNameIndex(env, { ...after, refused: after.refused || (!!sitemap?.error && D1_BUSY.test(sitemap.error)) }).catch((err) =>
+          console.error('name index', msgOf(err).slice(0, 200)),
         )
-        .catch((err) => console.error('sitemap', msgOf(err).slice(0, 200))),
+      }),
     )
     if (isPruneRun(ctrl.scheduledTime)) {
       ctx.waitUntil(pruneBehavior(env.DB).catch((err) => console.error('prune', String(err).slice(0, 200))))

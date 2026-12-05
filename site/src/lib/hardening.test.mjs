@@ -470,8 +470,10 @@ test('C1: translations draw on their own budget: they cannot empty the answers, 
 test('C4: while D1 refuses work, a stale home value is refreshed at most once a minute, not by every edge miss', async () => {
   edgeStore.clear()
   const { env } = world()
-  // a value stored 20 minutes ago (fresh for 10): the cron has been failing
-  const stale = { rows: [[], [], [], [], [], [], [], [], [], []], tail: [], covers: {}, tierCounts: { K: 1 }, houses: [], designers: [], topics: [] }
+  // a value stored 20 minutes ago (fresh for 10): the cron has been failing; its name shelves are an hour old, so a
+  // refresh keeps them (index.tsx NAMES_EVERY_MS) and reads no names
+  const names = { at: Date.now() - 3_600_000, houses: [], designers: [], topics: [] }
+  const stale = { rows: [[], [], [], [], [], [], [], [], [], []], tail: [], covers: {}, tierCounts: { K: 1 }, houses: [], designers: [], topics: [], names }
   await env.RL.put('home:v1', JSON.stringify({ at: Date.now() - 20 * 60_000, v: stale }))
   let batches = 0
   const DB = { ...env.DB, prepare: env.DB.prepare, batch: async () => (batches++, Promise.reject(new Error('D1_ERROR: D1 DB is overloaded'))) }
@@ -661,10 +663,10 @@ test('D7: an answer made with the asker\'s taste profile in the prompt is not ke
 
 // ---------------------------------------------------------------- D8: same-for-everyone JSON at the edge
 
-test('D8: /api/shorts pages, /api/video, /api/related and /api/related2 are answered from the edge the second time', async () => {
+test('D8: /api/shorts pages and /api/video are answered from the edge the second time', async () => {
   edgeStore.clear()
   const { env, counts } = world()
-  for (const path of [`/api/video/${VID(3)}`, `/api/related/${VID(3)}`, `/api/related2/${VID(3)}`, '/api/shorts?page=2', `/api/shorts?c=${CH(1)}`]) {
+  for (const path of [`/api/video/${VID(3)}`, '/api/shorts?page=2&format=html', `/api/shorts?c=${CH(1)}&format=html`]) {
     const first = await get(env, path)
     assert.equal(first.status, 200, path)
     assert.equal(first.headers.get('x-cache'), 'MISS', path)
@@ -674,12 +676,27 @@ test('D8: /api/shorts pages, /api/video, /api/related and /api/related2 are answ
     assert.equal(counts.statements, n, `${path}: no D1 work`)
   }
   // the ranked feed's page is normalized like the route reads it (2 by default, at most its last page)
-  assert.equal((await get(env, '/api/shorts')).headers.get('x-cache'), 'HIT', 'no page = page 2')
+  assert.equal((await get(env, '/api/shorts?format=html')).headers.get('x-cache'), 'HIT', 'no page = page 2')
   // a video that is not there is not kept
   assert.equal((await get(env, '/api/video/zzzzzzzzzzz')).status, 404)
   assert.equal((await get(env, '/api/video/zzzzzzzzzzz')).headers.get('x-cache'), null)
   // a bad channel argument is not cached (the route answers 400)
-  assert.equal((await get(env, '/api/shorts?c=nope')).status, 400)
+  assert.equal((await get(env, `/api/shorts?c=nope&format=html`)).status, 400)
+})
+
+test('removed 2026-12-05 (no page used them): the Shorts JSON form, the related lists, the summary and the one-question agent answer 404 before any read', async () => {
+  edgeStore.clear()
+  const { env, counts } = world()
+  const n = counts.statements
+  for (const path of ['/api/shorts?page=2', `/api/shorts?c=${CH(1)}`, `/api/related/${VID(3)}`, `/api/related2/${VID(3)}`, `/api/summary/${VID(3)}?lang=fr`]) {
+    const r = await get(env, path)
+    assert.equal(r.status, 404, path)
+    assert.equal(r.headers.get('x-cache'), null, `${path}: not kept`)
+  }
+  const ask = await get(env, '/api/ask', { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.40' }, body: JSON.stringify({ question: 'Who designs Big now?', lang: 'en' }) })
+  assert.equal(ask.status, 404)
+  assert.equal(counts.statements, n, 'no D1 work for any of them')
+  assert.equal(edgeStore.size, 0)
 })
 
 // ---------------------------------------------------------------- E1: the home Live shelf's candidates
@@ -979,7 +996,7 @@ test('strict: an AI question that will run takes its library searches (4) of the
   assert.equal(M.guard.QUESTION_SEARCH_UNITS, 4)
   assert.equal((await agent('What is a runway show about Big?', '198.18.1.1')).status, 200)
   assert.equal(site(), 4)
-  assert.equal((await get(newInstance(e), '/api/ask', json('198.18.1.2', { question: 'Who designs Big now?', lang: 'en' }))).status, 200, '/api/ask too')
+  assert.equal((await agent('Who designs Big now?', '198.18.1.2')).status, 200, 'a second question')
   assert.equal(site(), 8)
   const busy = await agent('Where to start with Small?', '198.18.1.3')
   assert.equal(busy.status, 503)
@@ -987,7 +1004,7 @@ test('strict: an AI question that will run takes its library searches (4) of the
   assert.ok(Number(busy.headers.get('retry-after')) >= 1)
   assert.match(busy.headers.get('cache-control') ?? '', /no-store/)
   assert.equal(site(), 8, 'a refused question takes nothing of the minute')
-  assert.equal(n('q:g:agent'), 1, 'its free answer of the day is given back')
+  assert.equal(n('q:g:agent'), 2, 'its free answer of the day is given back')
   const streamed = await get(newInstance(e), '/api/agent', json('198.18.1.3', { messages: [{ role: 'user', content: 'Where to start with Small?' }], lang: 'en', stream: true }))
   assert.equal(streamed.status, 503, 'the streamed answer is refused before it starts')
   // the same question again is the kept answer: answered, nothing taken
@@ -1002,8 +1019,9 @@ test('strict: an AI question that will run takes its library searches (4) of the
   const guide = await get(newInstance(e), '/api/lab', json('198.18.1.7', { q: 'Teach me how to sew a French seam', lang: 'en' }))
   assert.equal(guide.status, 503)
   assert.equal((await guide.json()).error, 'busy')
-  assert.equal(n('q:g:agent'), 1, 'and gives its free answer back')
+  assert.equal(n('q:g:agent'), 2, 'and gives its free answer back')
 })
+
 
 test('strict: a question over the visitor\'s own daily limit takes nothing of the site\'s minute', async () => {
   await freshMinute()
@@ -1059,10 +1077,11 @@ test('sweep: the ranked Shorts feed is ranked once and kept in KV; every page sh
   const ids = (cards) => cards.map((x) => x.video_id)
   const before = await Promise.all([0, 1, 2, 3, 4].map((p) => q.shortsRanked(env.DB, 8, p * 8)))
   sqls.length = 0
+  const shown = (html) => [...new Set([...html.matchAll(/data-short-id="([^"]+)"/g)].map((m) => m[1]))]
   for (let p = 1; p <= 5; p++) {
-    const r = await get(env, `/api/shorts?page=${p}`)
+    const r = await get(env, `/api/shorts?page=${p}&format=html`)
     assert.equal(r.status, 200)
-    assert.deepEqual(ids((await r.json()).videos), ids(before[p - 1]), `page ${p}`)
+    assert.deepEqual(shown(await r.text()), ids(before[p - 1]), `page ${p}`)
   }
   assert.equal(ranks(), 1, 'ranked once, then every page from KV')
   // the player's next page (ready-made items): same Shorts, and a full count while the feed goes on
@@ -1071,9 +1090,8 @@ test('sweep: the ranked Shorts feed is ranked once and kept in KV; every page sh
   // one Short's page: it first, then the ranked feed without it, as before
   const first = before[0][3]
   const page = await (await get(env, `/shorts/${first.video_id}`)).text()
-  const shown = [...page.matchAll(/data-short-id="([^"]+)"/g)].map((m) => m[1])
   const old = [first, ...(await q.shortsRanked(env.DB, 9, 0)).filter((x) => x.video_id !== first.video_id)].slice(0, 9)
-  assert.deepEqual([...new Set(shown)], ids(old))
+  assert.deepEqual(shown(page), ids(old))
   assert.equal(ranks(), 2, 'only the direct call above ranked again')
   // a Short removed since the order was stored is left out; its page still counts as full
   db.exec(`DELETE FROM videos WHERE video_id = '${before[2][0].video_id}'`)
@@ -1153,7 +1171,7 @@ test('/shorts/<a long video> answers 301 to its watch page (a long video never b
 
 // ---------------------------------------------------------------- the quota ticket on every failure path
 
-test('summary and ask-video: when reading the transcript from R2 throws, the quota ticket is given back (nothing held until midnight)', async () => {
+test('ask-video: when reading the transcript from R2 throws, the quota ticket is given back (nothing held until midnight)', async () => {
   const { db, env } = world()
   db.exec(`UPDATE videos SET sub_langs = 'en' WHERE video_id = '${VID(0)}'`)
   const users = usersD1()
@@ -1167,8 +1185,7 @@ test('summary and ask-video: when reading the transcript from R2 throws, the quo
   const e = { ...env, SUBS, USERS: users.d1 }
   const counters = () => Object.fromEntries(users.db.prepare(`SELECT key, n FROM auth_limits WHERE key LIKE 'q:%' ORDER BY key`).all().map((r) => [r.key, r.n]))
   const ask = () => get(e, '/api/ask-video', { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.30' }, body: JSON.stringify({ video_id: VID(0), question: 'What is shown?', lang: 'en' }) })
-  const summary = () => get(e, `/api/summary/${VID(0)}?lang=fr`, { headers: { 'cf-connecting-ip': '198.51.100.30' } })
-  for (const [name, call] of [['ask-video', ask], ['summary', summary]]) {
+  for (const [name, call] of [['ask-video', ask]]) {
     const res = await call()
     assert.equal(res.status, 502, name)
     assert.equal((await res.json()).error, 'ai_unavailable', name)
@@ -1180,20 +1197,6 @@ test('summary and ask-video: when reading the transcript from R2 throws, the quo
   assert.equal((await ask()).status, 200)
   assert.equal(counters()['q:g:ask_video'], 1)
   assert.ok(counters()['q:t:free:answers'] > 0)
-})
-
-test('summary: a failure to keep the summary in KV still counts the tokens spent and returns the summary', async () => {
-  const { db, env } = world()
-  db.exec(`UPDATE videos SET sub_langs = '' WHERE video_id = '${VID(0)}'`)
-  const users = usersD1()
-  const RL = { ...env.RL, put: async (k, v) => (String(k).startsWith('sum:') ? Promise.reject(new Error('KV write failed')) : env.RL.put(k, v)) }
-  const e = { ...env, RL, USERS: users.d1 }
-  const res = await get(e, `/api/summary/${VID(0)}?lang=fr`, { headers: { 'cf-connecting-ip': '198.51.100.31' } })
-  assert.equal(res.status, 200)
-  assert.equal((await res.json()).source, 'generated')
-  const n = Object.fromEntries(users.db.prepare(`SELECT key, n FROM auth_limits WHERE key LIKE 'q:%'`).all().map((r) => [r.key, r.n]))
-  assert.equal(n['q:g:summary'], 1)
-  assert.ok(n['q:t:free:answers'] > 0 && n['q:t:free:answers'] < 8000, `the reservation settled to the tokens spent: ${n['q:t:free:answers']}`)
 })
 
 // ---------------------------------------------------------------- Turnstile: the host the challenge was served on

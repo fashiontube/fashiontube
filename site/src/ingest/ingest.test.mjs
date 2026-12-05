@@ -1347,6 +1347,115 @@ testAsync('About page index line: the time on every run, the total when a run ha
   assert.equal(get('exported_at'), '2026-11-10T12:28:59Z') // the daily update's "since" still reads this
 })
 
+testAsync('channel refresh: a 404 marks no channel gone, and a channel marked gone is asked again and polled once found', async () => {
+  // audit 2026-12-04: one channels.list reply (a 404 too) marked every asked channel gone for good: no feed, no refresh
+  const sq = new DatabaseSync(':memory:')
+  migrate(sq)
+  const chans = ['UCaxxxxxxxxxxxxxxxxxxxxx', 'UCbxxxxxxxxxxxxxxxxxxxxx']
+  for (const id of chans) sq.prepare(`INSERT INTO channels (channel_id, name, tier, band, band_rank, site_videos, score) VALUES (?, 'C', 'P', 'x', 0, 0, 50)`).run(id)
+  sq.exec(`INSERT INTO ingest_usage (day, kind, n) VALUES ('${ptDay()}', 'refresh_target', 0)`)
+  let answer = 'notfound'
+  const feeds = []
+  const real = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const u = new URL(String(url))
+    if (u.pathname === '/feeds/videos.xml') {
+      feeds.push(u.searchParams.get('channel_id'))
+      return new Response('<feed></feed>', { status: 200 })
+    }
+    if (u.pathname.endsWith('/channels')) {
+      if (answer === 'notfound') return new Response('<html>404</html>', { status: 404 })
+      return new Response(JSON.stringify({ items: u.searchParams.get('id').split(',').map((id) => ({ id, snippet: { title: 'C' }, statistics: {} })) }), { status: 200 })
+    }
+    return new Response(JSON.stringify({ items: [] }), { status: 200 })
+  }
+  const run = () => {
+    const kv = new Map()
+    const RL = { get: async (k) => kv.get(k) ?? null, put: async (k, v) => void kv.set(k, v), delete: async (k) => void kv.delete(k) }
+    return runIngest({ DB: d1(sq), RL, INGEST_ENABLED: '1', YOUTUBE_API_KEY: 'test' }, { source: 'cron' })
+  }
+  const [err, log] = [console.error, console.log]
+  console.error = () => {}
+  console.log = () => {}
+  try {
+    await run()
+    assert.deepEqual(sq.prepare(`SELECT COALESCE(SUM(gone), 0) AS n FROM ingest_channels`).get().n, 0, 'a 404 marks nothing gone')
+    // marked gone by an earlier reply, due for the channel refresh and the feed again
+    sq.exec(`INSERT INTO ingest_channels (channel_id, gone, api_at, rss_at) VALUES ('${chans[0]}', 1, '2000-01-01T00:00:00Z', '2000-01-01T00:00:00Z'), ('${chans[1]}', 0, '2000-01-01T00:00:00Z', '2000-01-01T00:00:00Z')
+      ON CONFLICT(channel_id) DO UPDATE SET gone = excluded.gone, api_at = excluded.api_at, rss_at = excluded.rss_at`)
+    answer = 'ok'
+    const rep = await run()
+    assert.equal(rep.refresh.channels, 2, 'the gone channel is asked again')
+    assert.equal(sq.prepare(`SELECT gone FROM ingest_channels WHERE channel_id = ?`).get(chans[0]).gone, 0, 'found again: not gone')
+    feeds.length = 0
+    sq.exec(`UPDATE ingest_channels SET rss_at = '2000-01-01T00:00:00Z'`)
+    await run()
+    assert.ok(feeds.includes(chans[0]), 'its feed is polled again')
+  } finally {
+    globalThis.fetch = real
+    ;[console.error, console.log] = [err, log]
+  }
+})
+
+testAsync('status: a row fetched 30 days and an hour ago counts as over 30 days', async () => {
+  // audit 2026-12-04: fetched_at ("…T…Z") was compared as text with datetime('now', '-30 days') ("… …"), so rows of the
+  // boundary day never counted
+  const w = shortsWorld()
+  const at = (ms) => new Date(Date.now() - ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
+  w.sq.exec(`INSERT INTO videos (video_id, channel_id, fetched_at) VALUES ('OLDxxxxxxxx', 'UCa', '${at(30 * 86_400_000 + 3_600_000)}'), ('NEWxxxxxxxx', 'UCa', '${at(29 * 86_400_000)}')`)
+  assert.equal((await ingestStatus(w.env)).refresh.over_30d, 1)
+})
+
+testAsync('Shorts sent to the model count against INGEST_SHORTS_LABEL_DAY even when the long videos\' write fails', async () => {
+  // audit 2026-12-04: the Shorts' counts were added after the long videos' D1 write; a write that threw left them out of
+  // the day's cap, and as their attempts did not move either, every run sent and paid for the same Shorts again
+  const sq = new DatabaseSync(':memory:')
+  migrate(sq)
+  sq.exec(`INSERT INTO channels (channel_id, name, tier, band, band_rank, site_videos) VALUES ('UCa', 'A', 'P', 'x', 0, 0)`)
+  const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
+  const api = (id, dur) => JSON.stringify({ video_id: id, channel_id: 'UCa', title: `T ${id}`, description: 'd', published_at: now, duration_sec: dur, view_count: 1, has_caption: 0,
+    thumbnail: null, scheduled_start: null, actual_start: null, mfk: 0, tags: [], privacy: 'public', embeddable: 1, live_broadcast: 'none', is_live: 0, status: 'none', fetched_at: now })
+  const ins = sq.prepare(`INSERT INTO ingest_videos (video_id, channel_id, state, reason, attempts, data, created_at, updated_at) VALUES (?, 'UCa', ?, NULL, 0, ?, ?, ?)`)
+  ins.run('LONGlllllll', 'label', api('LONGlllllll', 600), now, now)
+  for (const id of ['S1sssssssss', 'S2sssssssss', 'S3sssssssss']) ins.run(id, 'label_short', api(id, 30), now, now)
+  const base = d1(sq)
+  // D1 refusing the long videos' write batch (as "D1 DB is overloaded" would), and nothing else
+  const db = {
+    prepare: (sql) => {
+      const wrap = (st) => ({ ...st, sql, bind: (...a) => wrap(st.bind(...a)) })
+      return wrap(base.prepare(sql))
+    },
+    batch: async (list) => {
+      if (list.some((s) => /^\s*INSERT INTO videos \(video_id/.test(s.sql ?? '') && !/is_short/.test(s.sql))) throw new Error('D1_ERROR: D1 DB is overloaded.')
+      return base.batch(list)
+    },
+  }
+  let sent = 0
+  const AI = {
+    run: async (model, input) => {
+      const [system, user] = input.messages.map((m) => m.content)
+      const ids = user.split('\n').slice(1).map((l) => JSON.parse(l).id)
+      if (system === LABEL_SYSTEM_SHORTS) sent += ids.length
+      return { response: ids.map((id) => JSON.stringify({ id, fmt: 'runway', rel: 3, com: 'none', time: 'seasonal' })).join('\n'), usage: { prompt_tokens: 180 * ids.length, completion_tokens: 55 * ids.length } }
+    },
+  }
+  const [err, log] = [console.error, console.log]
+  console.error = () => {}
+  console.log = () => {}
+  try {
+    for (let i = 0; i < 2; i++) {
+      const kv = new Map()
+      const RL = { get: async (k) => kv.get(k) ?? null, put: async (k, v) => void kv.set(k, v), delete: async (k) => void kv.delete(k) }
+      await runIngest({ DB: db, RL, AI, INGEST_ENABLED: '1', INGEST_SHORTS: '1', INGEST_RSS_PER_RUN: '0', INGEST_REFRESH_MAX_PER_RUN: '0' }, { source: 'cron' })
+    }
+  } finally {
+    ;[console.error, console.log] = [err, log]
+  }
+  const counted = sq.prepare(`SELECT COALESCE(SUM(n), 0) AS n FROM ingest_usage WHERE kind = 'shorts_label'`).get().n
+  assert.ok(sent > 0, 'the Shorts were sent')
+  assert.equal(counted, sent, 'every Short sent is counted on the day')
+})
+
 for (const [name, fn] of tests) {
   await fn()
   n++

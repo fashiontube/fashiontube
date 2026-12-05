@@ -16,38 +16,6 @@
   display: none;
 }
 
-.ai-summary__head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-.ai-summary__title {
-  margin: 0;
-  color: var(--text-3, #5f5f66);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.ai-summary__text {
-  margin: 0;
-  color: var(--text, #0f0f0f);
-  line-height: 1.55;
-}
-.ai-badge {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 8px;
-  border-radius: 999px;
-  background: var(--fill-2, rgb(0 0 0 / 0.09));
-  color: var(--text-2, #3f3f46);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-}
-
 .ai-ask {
   display: grid;
   gap: 8px;
@@ -2137,4 +2105,307 @@
 :root[data-theme="dark"] .ai-btn.ask-btn {
   --sheen: var(--ai-hot, 255 170 92);
   --sheen-a: 0.55;
+}
+
+/* ------------------------------------------------------------------ the watch page's companion: the answer panel
+   (public/ai.js initCompanion; the strip itself is drawn by app.css .companion). Opens under the questions, above the
+   field: the question asked, a close button, the answer as it is written (timestamps seek the player). Solid, like the
+   old box it replaces. */
+.companion__panel {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 16px 16px;
+  border-radius: var(--radius-l, 16px);
+  corner-shape: squircle;
+  background: var(--bg-2, #f2f2f2);
+}
+.companion__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.companion__asked {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding-top: 7px;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.companion__close {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin: 0 -6px 0 0;
+  border-radius: 50%;
+  background: var(--fill, rgb(0 0 0 / 0.05));
+  color: var(--text-2, #3f3f46);
+}
+.companion__close::after {
+  content: "";
+  position: absolute;
+  inset: -6px; /* a 44 px target */
+}
+.companion__close {
+  position: relative;
+}
+.companion__x {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  fill: none;
+}
+.companion__out .ai-res--compact {
+  gap: 12px;
+}
+/* the side column (from 1180 px, 402 px wide): rails of cards two across, inside the panel */
+@media (min-width: 1180px) {
+  .companion__out .ai-rail {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+/* phones: the answer's rails run to the panel's edges (its padding is their gutter) */
+@media (max-width: 767.98px) {
+  .companion__panel {
+    --gutter: 16px;
+  }
+}
+
+/* ------------------------------------------------------------------ the Ask sheet (public/ask-sheet.js)
+   A sheet of glass (app.css .sheet, glass rules §5): its head and field stay, the middle scrolls on its own (the page
+   under it never moves with it), nothing is wider than the sheet. Touch screens: from the bottom edge, at most 560 px
+   wide and centred, inside the safe areas; a pointer: a small panel above the round button, in the same corner. */
+.ask-sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+/* dialog.sheet.ask-sheet: over the phone sheets' own rules in app.css (.sheet:not(.sheet--center): padding, insets) */
+dialog.sheet.ask-sheet {
+  --gutter: 18px;
+  padding: 0;
+  overflow: hidden;
+}
+/* denser than a sheet of controls (.68): this one carries answers to read, over thumbnails. In a browser without
+   backdrop blur (and in headless WebKit's screenshots) the page behind showed through the text. */
+.ask-sheet.glass {
+  --g-a: 0.88;
+}
+.ask-sheet:focus {
+  outline: none;
+}
+.ask-sheet__head {
+  flex: none;
+  padding: 6px 18px 2px;
+}
+.ask-sheet__head .sheet__title {
+  margin: 0;
+}
+.ask-sheet__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 2px 18px 14px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ask-sheet__about {
+  margin: 0 0 12px;
+  color: var(--glass-text-2, #1f1f24);
+  font-size: 14px;
+  font-weight: 600;
+}
+.ask-sheet__kicker {
+  margin: 0 0 8px;
+  color: var(--text-3, #5f5f66);
+  font-size: 13px;
+}
+.ask-sheet__qs {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ask-sheet__q {
+  --chip-bg: var(--bg, #fff);
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 14px;
+  font-size: 15px;
+  cursor: pointer;
+}
+.ask-sheet__log {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.ask-sheet__log:empty {
+  display: none;
+}
+.ask-sheet__you {
+  justify-self: end;
+  max-width: 85%;
+  margin: 4px 0 0;
+  scroll-margin-top: 8px;
+}
+.ask-sheet__answer {
+  min-width: 0;
+}
+.ask-sheet__ask {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  border-top: 0.5px solid var(--separator, rgb(0 0 0 / 0.1));
+}
+.ask-sheet__input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--glass-field, rgb(255 255 255 / 0.3));
+  box-shadow: inset 0 0 0 0.5px var(--separator, rgb(0 0 0 / 0.1));
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  text-overflow: ellipsis;
+  outline: none;
+}
+.ask-sheet__input::placeholder {
+  color: var(--text-3, #5f5f66);
+}
+.ask-sheet__input:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--focus, #0a66ff);
+}
+.ask-sheet__send {
+  flex: none;
+  height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ask-fill, rgb(120 120 128 / 0.14));
+  color: var(--text, #0f0f0f);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ask-sheet__send:disabled {
+  opacity: 0.5;
+  cursor: progress;
+}
+.ask-sheet__send:focus-visible {
+  outline: 2px solid var(--focus, #0a66ff);
+  outline-offset: 2px;
+}
+.ask-sheet__full {
+  flex: none;
+  display: block;
+  padding: 0 18px 14px;
+  color: var(--link, #065fd4);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
+}
+.ask-sheet__full[hidden] {
+  display: none;
+}
+/* the answer inside: at the sheet's width the cited videos are one row of two that scrolls sideways (only sideways),
+   edge to edge of the sheet, the web's sources rows */
+.ask-sheet .ai-rail {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: calc(50% - 6px);
+  gap: 12px;
+  margin-inline: calc(-1 * var(--gutter));
+  padding: 2px var(--gutter) 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: var(--gutter);
+  scrollbar-width: none;
+}
+.ask-sheet .ai-rail::-webkit-scrollbar {
+  display: none;
+}
+.ask-sheet .ai-rail > li {
+  scroll-snap-align: start;
+}
+.ask-sheet .ai-srcs {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (pointer: coarse) {
+  dialog.sheet.ask-sheet {
+    inset: auto max(8px, var(--safe-right, 0px)) calc(8px + var(--safe-bottom, 0px)) max(8px, var(--safe-left, 0px));
+    width: auto;
+    max-width: 560px;
+    height: auto;
+    max-height: min(82dvh, calc(100dvh - var(--safe-top, 0px) - 40px));
+    margin: 0 auto;
+    border-radius: var(--radius-xl, 28px);
+    corner-shape: squircle;
+  }
+  .ask-sheet__head {
+    padding-top: 10px;
+    touch-action: none; /* the head is the sheet's handle: a drag moves the sheet, not the page */
+    cursor: grab;
+  }
+  .ask-sheet__ask {
+    padding-bottom: 14px;
+  }
+}
+@media (pointer: fine) {
+  dialog.sheet.ask-sheet {
+    inset: auto;
+    inset-inline-end: calc(24px + var(--safe-end, 0px));
+    inset-block-end: calc(24px + 52px + 12px + var(--safe-bottom, 0px));
+    width: min(400px, calc(100vw - 48px));
+    max-height: min(640px, calc(100dvh - 120px));
+    margin: 0;
+    border-radius: calc(22px * var(--sq, 1));
+    transform-origin: bottom right;
+  }
+  :root[dir="rtl"] .ask-sheet {
+    transform-origin: bottom left;
+  }
+  /* a panel, not a modal sheet: the page stays in view, a click outside closes it */
+  .ask-sheet::backdrop {
+    background: transparent;
+  }
+  .ask-sheet .sheet__grabber {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ask-sheet {
+    transition: transform var(--dur-sheet, 320ms) var(--ease-sheet, cubic-bezier(0.32, 0.72, 0, 1)), opacity var(--dur-fade, 200ms) var(--ease-out, ease-out);
+  }
+  .ask-sheet.is-dragging {
+    transition: none;
+  }
+  @media (pointer: coarse) {
+    @starting-style {
+      .ask-sheet[open] {
+        transform: translateY(105%);
+      }
+    }
+  }
+  @media (pointer: fine) {
+    @starting-style {
+      .ask-sheet[open] {
+        opacity: 0;
+        transform: translateY(8px) scale(0.97);
+      }
+    }
+  }
 }

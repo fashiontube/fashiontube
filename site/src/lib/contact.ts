@@ -12,4 +12,4 @@ export const CONTACT_EMAIL = 'hello@fashiontube.org'
 export const OPERATOR_NAME: string = 'THiNK UNIVERSE'
 
 /** The public repository (the channel list, the standard and the code); '' = no link is shown. */
-export const REPO_URL: string = '' // off while the repository is private (11-25); 'https://github.com/fashiontube/fashiontube' when it opens
+export const REPO_URL: string = 'https://github.com/fashiontube/fashiontube' // '' = no link (it was off while the repository was private, 11-25 to 12-05)

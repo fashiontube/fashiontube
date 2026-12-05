@@ -23,7 +23,7 @@ const out = await build({
       "export { askStrings } from '../ai/page.tsx'",
       "export { LANGS } from '../i18n/langs.ts'",
       "export { Hono } from 'hono'",
-      "export { PrivacyPage, TermsPage } from '../views/pages.tsx'",
+      "export { AboutPage, PrivacyPage, TermsPage } from '../views/pages.tsx'",
       "export { makeT, WITH_STRINGS } from '../i18n/index.ts'",
       "export { CONTACT_EMAIL, OPERATOR_NAME } from './contact.ts'",
     ].join('\n'),
@@ -348,4 +348,31 @@ test('Privacy: YouTube data is refreshed or deleted within 30 days and a removed
   const html = String(await M.PrivacyPage({ t: M.makeT('en'), lang: 'en' }).toString())
   assert.ok(html.includes('We store this information to run the site, and refresh it or delete it within 30 days. When a video is deleted or made private on YouTube, it leaves the site. The labels and search vectors we made for it ourselves are kept privately and never shown.'))
   for (const lang of M.WITH_STRINGS) assert.match(M.makeT(lang)('privacy.yt.p1'), /30/, lang)
+})
+
+test('agent access off (AGENT_ACCESS): About and Terms leave it out in every language, Terms say it is paused and keep the bulk-copy rule; on: as before', async () => {
+  const { readFileSync } = await import('node:fs')
+  // the words each language uses for the access (its .noagents strings must not use them, but for Terms' paused line)
+  const named = /\/agents|agent|MCP|エージェント|에이전트|agente|Agent|وكلاء|وكيل/
+  const meta = { videos_total: '1245981', channels: '3874' }
+  for (const lang of M.WITH_STRINGS) {
+    const tl = M.makeT(lang)
+    const dict = JSON.parse(readFileSync(new URL(`../i18n/${lang}.json`, import.meta.url), 'utf8'))
+    for (const k of ['about.intro', 'about.use.p', 'about.free.p', 'terms.intro', 'desc.terms', 'terms.api.p']) assert.equal(typeof dict[`${k}.noagents`], 'string', `${lang} ${k}.noagents`)
+    const aboutOn = String(await M.AboutPage({ t: tl, lang, meta }).toString())
+    const aboutOff = String(await M.AboutPage({ t: tl, lang, meta, agents: false }).toString())
+    assert.equal(String(await M.AboutPage({ t: tl, lang, meta, agents: true }).toString()), aboutOn, `${lang}: on = the page as before`)
+    assert.ok(aboutOn.includes('href="/agents"'), `${lang}: on, About links the steps`)
+    assert.doesNotMatch(aboutOff, named, `${lang}: About off names no access`)
+    const termsOn = String(await M.TermsPage({ t: tl, lang }).toString())
+    const termsOff = String(await M.TermsPage({ t: tl, lang, agents: false }).toString())
+    assert.equal(String(await M.TermsPage({ t: tl, lang, agents: true }).toString()), termsOn, `${lang}: on = the page as before`)
+    assert.ok(termsOn.includes('href="/agents"'))
+    assert.ok(!termsOff.includes('href="/agents"'), `${lang}: Terms off link no steps`)
+    assert.ok(termsOff.includes(tl('terms.intro.noagents')) && !termsOff.includes(tl('terms.intro')), lang)
+    // the section stays under its heading: the access is paused, and copying the library in bulk is still not allowed
+    assert.ok(termsOff.includes(`<h2>${tl('terms.api.h')}</h2><p>${tl('terms.api.p.noagents')}</p>`), lang)
+    assert.doesNotMatch(tl('terms.intro.noagents') + tl('desc.terms.noagents'), named, lang)
+  }
+  assert.match(M.makeT('en')('terms.api.p.noagents'), /^Access for AI agents, through the MCP server and the JSON API, is paused for now\. Do not use the website to copy the library in bulk/)
 })

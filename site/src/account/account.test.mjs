@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { CAPS as CLIENT_CAPS, goneAction, hashOf, mergeGuides, mergeKind, mergeList, mergeSignalMap, mergeSignals, planSync } from '../../public/sync.js'
 import { fakeD1, HMAC_KEY, makeWorld, ORIGIN } from './test-world.mjs'
+import { errorText, failText } from '../../public/account-page.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const out = await build({
@@ -30,6 +31,8 @@ const out = await build({
       "export { httpsOnly } from '../lib/https.ts'",
       "export { langMiddleware } from '../middleware/lang.ts'",
       "export { Hono } from 'hono'",
+      "export { AccountPage } from './views.tsx'",
+      "export { makeT, WITH_STRINGS } from '../i18n/index.ts'",
     ].join('\n'),
     resolveDir: here,
     loader: 'ts',
@@ -733,4 +736,38 @@ test('QA M3: "Sign out everywhere" elsewhere: a browser that finds its session g
   assert.match(acct, /if \(e\.detail\?\.state === 'signed_out'\) sessionGone\(h\)/)
   const page = readFileSync(join(here, '..', '..', 'public', 'account-page.js'), 'utf8')
   assert.match(page, /e\.detail\?\.state === 'signed_out' \? me && sessionEnded\(\)/)
+})
+
+test('audit 2026-12-04: a failed request says what happened (not open, busy, offline, too many, try again), in the site’s own words in every language', async () => {
+  const r = (status, data = {}) => ({ status, ok: false, data })
+  // the page's script has no strings here, so each line is its key
+  for (const error of ['accounts_off', 'auth_unconfigured', 'mail_unconfigured']) assert.equal(errorText(r(503, { error })), 'account.err.off', error)
+  assert.equal(errorText(r(503, { error: 'busy' })), 'wait.busy.body', 'a busy database is not "sign-in is not open yet"')
+  assert.equal(errorText(r(503)), 'wait.busy.body', 'nor is a 503 without a reply of ours')
+  assert.equal(errorText(r(0)), 'account.err.network', 'no answer at all: check your connection')
+  assert.equal(errorText(r(500, { error: 'internal' })), 'lab.error', 'a server error: try again in a moment, not the connection')
+  assert.equal(errorText(r(502, { error: 'mail_failed' })), 'account.err.mail')
+  assert.equal(errorText(r(400, { error: 'code_invalid' })), 'account.err.code')
+  assert.equal(errorText(r(429, { retry_after_s: 30 })), 'account.err.too_many')
+  // the account's other buttons (signing out, and the like): offline only when nothing answered
+  assert.equal(failText(r(0)), 'account.err.network')
+  assert.equal(failText(r(404, { error: 'no_portal' })), 'lab.error')
+  assert.equal(failText(r(502, { error: 'portal_failed' })), 'lab.error')
+  assert.equal(failText(r(503, { error: 'not_configured' })), 'lab.error')
+  assert.equal(failText(r(503, { error: 'busy' })), 'wait.busy.body')
+  assert.equal(failText(r(429, { retry_after_s: 30 })), 'account.err.too_many')
+  // the strings reach the page in every language: the busy page's line and "try again in a moment" are existing ones
+  for (const lang of M.WITH_STRINGS) {
+    let props = { t: M.makeT(lang), lang }
+    const html = String(await M.AccountPage(props).toString())
+    const s = JSON.parse(/<script id="acct-data" type="application\/json">(.*?)<\/script>/s.exec(html)[1]).s
+    const tl = M.makeT(lang)
+    for (const k of ['wait.busy.body', 'lab.error', 'account.err.network', 'account.err.off']) assert.equal(s[k], tl(k), `${lang} ${k}`)
+  }
+  // the guides' page has the offline line too (lab.js: no answer at all is not "the browser check did not finish")
+  const lab = readFileSync(join(here, '..', '..', 'public', 'lab.js'), 'utf8')
+  assert.match(lab, /const offline = navigator\.onLine === false \|\| !\/\^turnstile_\/\.test\(String\(err\?\.message \|\| ''\)\)/)
+  assert.match(lab, /showMsg\(tr\(offline \? 'account\.err\.network' : 'turnstile_failed'\), true\)/)
+  const labRouter = readFileSync(join(here, '..', 'lab', 'router.tsx'), 'utf8')
+  assert.match(labRouter, /k === 'account\.err\.network'/)
 })

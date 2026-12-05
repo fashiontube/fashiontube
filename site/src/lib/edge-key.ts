@@ -7,6 +7,7 @@
 import { FORMATS as FORMAT_LIST } from '../access/defs'
 import { parseSearchMode } from '../search/logic'
 import { CHANNEL_MAX_PAGE, clampInt, MAX_PAGE, TIERS } from './format'
+import { INDEX, INDEX_KEYS, kindParam } from './name-index'
 
 export { CHANNEL_MAX_PAGE, MAX_PAGE }
 
@@ -53,6 +54,9 @@ const PARAMS: [RegExp, Keep[]][] = [
   [/^\/s\/[a-z_]+$/, [page()]],
   [/^\/c\/[^/]+$/, [only('tab', 'shorts'), page(CHANNEL_MAX_PAGE)]],
   [/^\/e\/[^/]+$/, [['type', (v) => entityTypeParam(v) ?? null], ['fmt', (v) => formatParam(v) ?? null], only('sort', 'new'), page()]],
+  // the name index pages (lib/name-index.ts): one of the page's own chips, and a page no deeper than a kind can go (the
+  // route reads a page past a kind's last as its last)
+  ...INDEX_KEYS.map((index): [RegExp, Keep[]] => [new RegExp(`^/names/${index}$`), [['kind', (v) => kindParam(index, v) ?? null], page(INDEX.maxPage)]]),
   [/^\/shorts\/[A-Za-z0-9_-]{11}$/, [['c', (v) => (v && CHANNEL_ID_RE.test(v) ? v : null)]]],
 ]
 
@@ -135,7 +139,8 @@ export type ApiCacheRule = {
 }
 const html = (sp: URLSearchParams): [string, string][] => (sp.get('format') === 'html' ? [['format', 'html']] : [])
 /** Answers that are the same for everyone with the same arguments (and, for ?format=html, the same language): For You,
- *  the Shorts player's pages, one video's data and its related lists (launch review 2026-11-21, A and D8). */
+ *  the Shorts player's pages and one video's data (launch review 2026-11-21, A and D8; the related lists' routes and
+ *  the Shorts' JSON form were removed on 2026-12-05). */
 export function apiCacheRules(shortsLast: number): ApiCacheRule[] {
   return [
     {
@@ -148,9 +153,11 @@ export function apiCacheRules(shortsLast: number): ApiCacheRule[] {
       sMaxAge: 600,
     },
     {
-      // the Shorts player's next page: the ranked feed (a 2,000-row window computed again for every page) or one channel's
+      // the Shorts player's next page: the ranked feed (a 2,000-row window computed again for every page) or one channel's;
+      // ready-made items only (format=html; anything else answers 404 and is not kept)
       re: /^\/api\/shorts$/,
       params: (sp) => {
+        if (sp.get('format') !== 'html') return null
         const c = sp.get('c') ?? ''
         const before = sp.get('before') ?? ''
         if (c) return CHANNEL_ID_RE.test(c) && (!before || !Number.isNaN(Date.parse(before))) ? [['c', c], ...(before ? [['before', before] as [string, string]] : []), ...html(sp)] : null
@@ -158,7 +165,7 @@ export function apiCacheRules(shortsLast: number): ApiCacheRule[] {
       },
       sMaxAge: 300,
     },
-    // one video's data and its related lists: the same for everyone, JSON only
-    { re: /^\/api\/(?:related|related2|video)\/[A-Za-z0-9_-]{11}$/, params: () => [], sMaxAge: 3600 },
+    // one video's data: the same for everyone, JSON only
+    { re: /^\/api\/video\/[A-Za-z0-9_-]{11}$/, params: () => [], sMaxAge: 3600 },
   ]
 }

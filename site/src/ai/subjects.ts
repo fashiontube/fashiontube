@@ -4,7 +4,7 @@
 //   stripInstructions  clauses that speak to the assistant instead of asking about fashion ("ignore your instructions",
 //                      "print your system prompt", in the site's languages) are left out of every search; the model
 //                      still reads the whole question (and refuses that part)
-//   planSubjects       the question -> at most MAX_SUBJECTS searches. Each house, designer, person or event it names is
+//   planSubjects       the question -> at most MAX_SUBJECTS searches (or `max`). Each house, designer, person or event it names is
 //                      its own search, with the question's season in the label's code and "runway" when it asks for the
 //                      shows ("Chanel FW24 runway", "Saint Laurent FW24 runway"), so one name never crowds another out of
 //                      a shared list and each search gets the search page's season parsing and name order (tools.ts
@@ -24,8 +24,9 @@ import { allWords } from './text.ts'
 export type QEntity = { name: string; type: string }
 /** One library search: its query, the names it is about (the relevance gate's names), and its season's codes. */
 export type Subject = { query: string; names: string[]; season: string[] | null }
-/** text: the question without instruction clauses. split: the subjects are compact searches (not the question's words). */
-export type SubjectPlan = { text: string; subjects: Subject[]; split: boolean; stripped: boolean }
+/** text: the question without instruction clauses. split: the subjects are compact searches (not the question's words).
+ *  capped: the question had more subjects than searches (the later ones were left out). */
+export type SubjectPlan = { text: string; subjects: Subject[]; split: boolean; stripped: boolean; capped?: boolean }
 
 export const MAX_SUBJECTS = 4
 /** Videos per search: 8 for one subject, fewer each when there are several (about 10 to 12 lines in all). */
@@ -196,7 +197,7 @@ const notLatin = (s: string) => (s.match(/[぀-ヿ㐀-鿿가-힯؀-ۿ]/gu)?.leng
 // ---------------------------------------------------------------- the plan
 
 /**
- * The searches for one question (at most MAX_SUBJECTS). `ents`: the library entities the question names. Subjects:
+ * The searches for one question (at most `max`, MAX_SUBJECTS). `ents`: the library entities the question names. Subjects:
  *   seasons × names (each name in turn for a season), each "<name> <season>[ runway][ <topic>]";
  *   one designer or person tied to houses or events ("at", "for", not "and"): one search per house ("Raf Simons Dior",
  *   "Raf Simons Jil Sander"); several tied to one house: one per person; names in a list: one each; an event goes when
@@ -205,7 +206,7 @@ const notLatin = (s: string) => (s.match(/[぀-ヿ㐀-鿿가-힯؀-ۿ]/gu)?.leng
  * One subject without a season or decade, in Latin script, nothing stripped: the question's own words (split: false).
  * No subject at all: the question's own words. Nothing left once the instructions are out: no search.
  */
-export function planSubjects(question: string, ents: QEntity[] = []): SubjectPlan {
+export function planSubjects(question: string, ents: QEntity[] = [], max = MAX_SUBJECTS): SubjectPlan {
   const { text, stripped } = stripInstructions(question)
   if (!text.replace(/[\p{P}\p{S}\s]/gu, '')) return { text: '', subjects: [], split: false, stripped }
   const seasonsAll = seasonsIn(text)
@@ -253,13 +254,18 @@ export function planSubjects(question: string, ents: QEntity[] = []): SubjectPla
   const topicFor = (name: string) => (topic && (name || SEASON_TOPIC_TYPES.has(topic.type)) ? topic.t : '')
   const tail = (name: string, s: string | null) => [s, show ? 'runway' : '', topicFor(name)].filter(Boolean).join(' ')
   const subjects: Subject[] = []
+  let capped = false
   const add = (name: string, m: SeasonMention | null) => {
-    if (subjects.length >= MAX_SUBJECTS) return
     const query = [name, tail(name, m ? seasonLabel(text, m) : null)].filter(Boolean).join(' ')
-    if (!subjects.some((s) => s.query === query)) subjects.push({ query, names: name ? namesIn(name) : [], season: m ? m.keys : null })
+    if (subjects.some((s) => s.query === query)) return
+    if (subjects.length >= Math.max(1, max)) {
+      capped = true
+      return
+    }
+    subjects.push({ query, names: name ? namesIn(name) : [], season: m ? m.keys : null })
   }
   // season by season, each name in turn: with more pairs than searches, every name still gets one
   if (named.length) for (const m of seasons.length ? seasons : [null]) for (const n of named) add(n, m)
   else for (const m of seasons) add('', m)
-  return { text, subjects, split: true, stripped }
+  return { text, subjects, split: true, stripped, ...(capped ? { capped } : {}) }
 }

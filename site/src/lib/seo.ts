@@ -36,6 +36,9 @@ const CANON_PARAMS: [RegExp, Keep[]][] = [
     ],
   ],
   [/^\/guides\/play$/, [['q', nonEmpty], ['ids', nonEmpty], ['t', nonEmpty]]],
+  // the name index pages (lib/name-index.ts): the route passes its chip and its page as it reads them (a page past a
+  // kind's last names the last), so the canonical never names a page or a chip the page does not show
+  [/^\/names\/(?:houses|designers|seasons)$/, [['kind', (v) => /^[a-z]{2,20}$/.test(v)], ['page', page]]],
 ]
 
 /** origin + path + only the parameters that change the content (a single value each, in a fixed order). */
@@ -211,6 +214,32 @@ export function entityLd(origin: string, url: string, e: { name: string; type: s
       isPartOf: { '@id': `${origin}/#website` },
     },
     breadcrumbLd([{ name: 'FashionTube', url: `${origin}/` }, { name: e.name, url }]),
+  ]
+}
+
+/** A name index page (/names/houses …): the collection of names on this page as an ItemList (each name's page, with its
+ *  position in the whole list, so page 2 goes on from page 1), part of the site, and breadcrumbs (home, the index, and
+ *  the chip when it is not the index's first). */
+export function nameIndexLd(
+  origin: string,
+  url: string,
+  p: { name: string; description?: string; total: number; first: number; items: { name: string; url: string }[]; trail: { name: string; url: string }[] },
+): object[] {
+  return [
+    {
+      '@type': 'CollectionPage',
+      '@id': `${url}#page`,
+      url,
+      name: p.name,
+      ...(p.description ? { description: p.description } : {}),
+      isPartOf: { '@id': `${origin}/#website` },
+      mainEntity: {
+        '@type': 'ItemList',
+        numberOfItems: p.total,
+        itemListElement: p.items.map((it, i) => ({ '@type': 'ListItem', position: p.first + i, name: it.name, url: it.url })),
+      },
+    },
+    breadcrumbLd([{ name: 'FashionTube', url: `${origin}/` }, ...p.trail]),
   ]
 }
 

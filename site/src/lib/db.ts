@@ -307,6 +307,22 @@ export const topEntitiesOfTypes = (db: D1Database, types: string[], limit: numbe
   all<Entity>(db.prepare(`SELECT slug, type, name, count FROM entities WHERE type IN (${types.map((_, i) => `?${i + 2}`).join(',')})
     ORDER BY count DESC LIMIT ?1`).bind(limit, ...types))
 
+/** The largest names of one type (the home page's name shelves, lib/home-names.ts): `limit` rows of idx_entities_type,
+ *  already in count order (no sort). */
+export const topEntitiesStmt = (db: D1Database, type: string, limit: number) =>
+  db.prepare(`SELECT slug, type, name, count FROM entities WHERE type = ?1 ORDER BY count DESC LIMIT ?2`).bind(type, limit)
+
+/** A bounded sample of one name's videos for its home tile (lib/home-names.ts: the cover, and for a house what it is):
+ *  its first `limit` links by primary key (video ids in key order, so the same sample every time until links are added
+ *  in its range), the listed long ones with what the cover and the kind are chosen by. Plan, local copy 2026-11-29:
+ *  SEARCH video_entities USING PRIMARY KEY (slug=?) · SEARCH v USING INDEX sqlite_autoindex_videos_1 (video_id=?);
+ *  at most 2 × `limit` rows. `tier` is the channel's tier, kept on the video row (what kind of channel the cover's
+ *  picture comes from, without reading the channel). */
+export const nameSampleStmt = (db: D1Database, slug: string, limit: number) =>
+  db.prepare(`SELECT v.video_id, v.title, v.published_at, v.duration_sec, v.content_type, v.cats, v.fashion_relevance, v.band_rank, v.tier
+    FROM (SELECT video_id FROM video_entities WHERE slug = ?1 LIMIT ?2) l JOIN videos v ON v.video_id = l.video_id
+    WHERE ${feed('v.')}`).bind(slug, limit)
+
 export const entityBySlug = (db: D1Database, slug: string) =>
   db.prepare(`SELECT slug, type, name, count, facets FROM entities WHERE slug = ?1`).bind(slug).first<Entity>()
 

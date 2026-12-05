@@ -31,6 +31,7 @@ function init(feed) {
   let apiReady = !!window.YT?.Player
   let loading = false
   let finished = false
+  let emptyPages = 0 // pages in a row that brought no Short this feed had not shown
   let timer = null
   let lastTick = 0
   let localSec = 0 // watch time for the local history (state.js)
@@ -297,9 +298,15 @@ function init(feed) {
     } else u.searchParams.set('page', feed.dataset.next || '2')
     u.searchParams.set('format', 'html')
     let added = 0
+    let retryS = 0
     try {
       const r = await fetch(u)
-      if (!r.ok) throw new Error(String(r.status))
+      if (!r.ok) {
+        // busy (503), over the per-visitor limit (429), a server error: asked again later, never at once (audit
+        // 2026-12-04: the immediate retry below sent thousands of requests a second while the site was busy)
+        retryS = Math.min(60, Math.max(5, Number(r.headers.get('Retry-After')) || 10))
+        throw new Error(String(r.status))
+      }
       const n = Number(r.headers.get('X-Shorts-Count') || 0)
       if (channelMode) feed.dataset.before = r.headers.get('X-Shorts-Before') || ''
       else feed.dataset.next = String(Number(feed.dataset.next || 2) + 1)
@@ -319,9 +326,18 @@ function init(feed) {
       paintSound()
       document.dispatchEvent(new CustomEvent('ft:content')) // app.js repaints the watch-later buttons
     } catch {
-      /* network: try again when the next Short comes on screen */
+      retryS ||= 10 // offline: the same, and again when the next Short comes on screen
     } finally {
       loading = false
+    }
+    if (retryS) return void setTimeout(() => loadMore(true), retryS * 1000)
+    emptyPages = added ? 0 : emptyPages + 1
+    // past the ranked feed's last page the server answers the last page again (edge-key.ts shortsPage), so the feed
+    // never says it ended: three pages in a row with nothing new are its end
+    if (!added && !finished && emptyPages >= 3) {
+      finished = true
+      if (end) end.hidden = false
+      return
     }
     if (!added && !finished) setTimeout(() => loadMore(true), 0) // a page of Shorts already shown: take the next one
   }

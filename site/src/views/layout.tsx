@@ -4,9 +4,10 @@ import { raw } from 'hono/html'
 import { LANGS, WITH_STRINGS, dictFor, htmlLang, type Lang, type T } from '../i18n'
 import { jsonForScript } from '../lib/format'
 import { canonicalUrl, jsonLdText, type ShareImage } from '../lib/seo'
-import { Icon, TIERS_AZ } from './components'
+import { Icon, rich, TIERS_AZ } from './components'
+import { type FloatCtx, type Gate, pageAsks, peekIndex } from '../ai/entry'
 
-export const ASSET_VERSION = '39'
+export const ASSET_VERSION = '51'
 /** The logo files (public/brand/*, public/favicon.svg) are cached for a week under their own names, so their URLs
  *  carry this version: a new logo reaches everyone at once. Keep it in step with the two `content: url()` lines in
  *  public/app.css (.brand__logo) and the icon URLs in public/manifest.webmanifest. */
@@ -15,7 +16,7 @@ export const brandAsset = (p: string) => `${p}?v=${BRAND_VERSION}`
 /** The answer styles, linked in the head of pages that show answers at load (ask, guides) so nothing paints unstyled.
  *  The search and watch pages load them from ai.js (ensureCss) when an answer is shown. Keep the version in step with
  *  ensureCss() in public/ai.js, which skips its own link when it finds data-ai-css. */
-export const AI_CSS_HREF = '/ai.css?v=15'
+export const AI_CSS_HREF = '/ai.css?v=16'
 const asset = (p: string) => `${p}?v=${ASSET_VERSION}`
 
 /** The modules app.js imports (public/app.js head). Keep in step with its import lines. */
@@ -51,6 +52,12 @@ export type LayoutProps = {
   here?: string // path + query of this request: the language links keep it
   scripts?: string[] // extra module scripts in /public
   accounts?: boolean // accounts are open (account/session.ts accountsOpen): show the entries to /account
+  askFloat?: Gate // AI_FLOAT (ai/entry.ts): the round Ask button ("preview": shown by public/app.js only with the cookie)
+  askRing?: Gate // AI_FLOAT_RING (ai/entry.ts): the living ring around it and its label (public/ask-ring.js); "off" = the plain button
+  ask?: FloatCtx // the button's questions about where the visitor is; default: the season, the week, fashion history
+  /** AGENT_ACCESS (access/switch.ts); false = body[data-agents=off]: the AI-limit card (public/ai-limit.js) leaves out its
+   *  row to /agents. Default (undefined) = on: the markup as before. */
+  agents?: boolean
   head?: Child
   children?: Child
 }
@@ -106,7 +113,7 @@ const STAR_PATHS = [
   'M17.5 3.5c.2 1.3.8 1.9 2 2-1.2.2-1.8.8-2 2-.2-1.2-.8-1.8-2-2 1.2-.1 1.8-.7 2-2Z',
   'M17 14.5c.2 1.4.9 2.1 2.3 2.3-1.4.2-2.1.9-2.3 2.3-.2-1.4-.9-2.1-2.3-2.3 1.4-.2 2.1-.9 2.3-2.3Z',
 ]
-const AskSparkle = () => (
+export const AskSparkle = () => (
   <span class="ask-spark" aria-hidden="true">
     {STAR_PATHS.map((d, i) => (
       <svg class={`ask-spark__star ask-spark__star--${i}`} viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="url(#ai-grad)" stroke-width="1.8" stroke-linejoin="round">
@@ -145,6 +152,12 @@ export const Header = ({ t, lang, q, title, brand, here, accounts }: Pick<Layout
   <header class="appbar glass glass--bar" id="appbar">
     <div class="appbar__row">
       <div class="appbar__start">
+        {/* The Home Screen app has no browser back button: this one shows only there (app.css, Home Screen app), on every
+            page but home. app.js goes back in history when the visitor came from one of our pages; else the link goes
+            home. */}
+        <a class="icon-btn appbar__back" href="/" data-back aria-label={t('nav.back')} title={t('nav.back')}>
+          <Icon.chevLeft />
+        </a>
         <button class="icon-btn appbar__menu" type="button" data-rail-toggle aria-label={t('nav.menu')} aria-controls="rail" aria-expanded="false">
           <Icon.menu />
         </button>
@@ -274,6 +287,61 @@ export const TabBar = ({ t, active }: { t: T; active: string }) => {
     </nav>
   )
 }
+
+/** Pages without the round Ask button: /ask is the Ask page itself; /shorts is a full-screen feed of live players whose
+ *  controls fill the screen (nothing of ours over a live player, and its ↑/↓ buttons sit in the bottom corner). */
+const NO_FLOAT = new Set(['ask', 'shorts'])
+
+/** The round Ask button (bottom-end corner, above the phone tab bar, inside the safe areas; app.css .ask-fab) and what its
+ *  sheet needs, as a data block: the page's questions and the sheet's words in the page's language. Hidden in the markup:
+ *  public/app.js shows it (at once with AI_FLOAT "1", with the preview cookie under "preview"), and on the first tap
+ *  loads /ask-sheet.js, which opens the sheet (or, on a watch page, the companion). The page is edge-cached, so this is
+ *  the same for everyone.
+ *  The ring (AI_FLOAT_RING, public/ask-ring.js; app.css .ask-ring): decoration inside the button (aria-hidden, no hit
+ *  area of its own), and the label that slides out of it with one of the page's questions (`peek` in the data block: an
+ *  index into qs, -1 = none). The label is a second way to the sheet's first offer, for a finger or a pointer: hidden
+ *  from assistive technology and out of the tab order, since the sheet carries the same question for everyone. */
+const AskFloat = ({ t, gate, ring, ctx }: { t: T; gate: Gate; ring: Gate; ctx: FloatCtx }) => (
+  <>
+    <button class="ask-fab glass glass--tab ask-btn" type="button" data-ask-fab data-ai-gate={gate} data-ring-gate={ring === 'off' ? undefined : ring} hidden aria-label={t('nav.ask')} title={t('nav.ask')} aria-haspopup="dialog">
+      {ring !== 'off' && (
+        <span class="ask-ring" aria-hidden="true">
+          <span class="ask-ring__turn">
+            <span class="ask-ring__spin">
+              <span class="ask-ring__warm"></span>
+            </span>
+            <span class="ask-ring__flash"></span>
+          </span>
+        </span>
+      )}
+      <span class="ask-btn__sheen" aria-hidden="true"></span>
+      <AskSparkle />
+      {ring !== 'off' && <span class="ask-fab__unread" aria-hidden="true"></span>}
+    </button>
+    {ring !== 'off' && (
+      <button class="ask-peek glass glass--sheet" type="button" data-ask-peek hidden tabindex={-1} aria-hidden="true">
+        <span class="ask-peek__text"></span>
+      </button>
+    )}
+    <script id="ask-ctx" type="application/json">
+      {raw(
+        jsonForScript({
+          ...ctx,
+          ...(ring !== 'off' ? { peek: peekIndex(ctx.kind, ctx.qs) } : {}),
+          s: {
+            title: t('nav.ask'),
+            kicker: t('fq.kicker'),
+            about: ctx.subject ? t('fq.about', { name: ctx.subject }) : '',
+            ph: t('fq.own_ph'),
+            send: t('cq.send'),
+            full: t('fq.full'),
+            close: t('nav.close'),
+          },
+        }),
+      )}
+    </script>
+  </>
+)
 
 export const SheetHead = ({ title, t }: { title: string; t: T }) => (
   <div class="sheet__head">
@@ -448,6 +516,13 @@ export const Layout = (p: LayoutProps) => {
         <meta name="color-scheme" content="light dark" />
         <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
         <meta name="theme-color" content="#0f0f0f" media="(prefers-color-scheme: dark)" />
+        {/* The Home Screen app (docs/DESIGN.md, Home Screen app). The status bar style stays "default": iOS then paints
+            the status area in the page's own colour and lays the page out beside it. "black-translucent", the only way
+            to put the page under it, is deprecated by Apple (WebKit bug 317153: Home Screen web apps do not support
+            drawing content below the status bar), draws the clock in white on our light header, and on iOS 26.1 and later
+            gets a system blur or dark scrim over the top of the page. iOS reads these tags when the app is added to the
+            Home Screen: a change reaches an installed copy only once it is removed and added again. */}
+        <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="default" />
         <meta name="apple-mobile-web-app-title" content="FashionTube" />
@@ -473,7 +548,7 @@ export const Layout = (p: LayoutProps) => {
         ))}
         {p.head}
       </head>
-      <body data-page={p.page}>
+      <body data-page={p.page} data-agents={p.agents === false ? 'off' : undefined}>
         <AiDefs />
         <a class="skip-link" href="#main">
           {t('nav.skip')}
@@ -499,9 +574,23 @@ export const Layout = (p: LayoutProps) => {
             </nav>
             <p>{t('footer.note')}</p>
             <p>{t('footer.disclaimer')}</p>
+            {/* YouTube API Services Developer Policies III.A.1-2: using the site binds users to the YouTube Terms of
+                Service and to our Terms and Privacy Policy, said where everyone sees it */}
+            <p class="site-footer__agree">
+              {rich(t('footer.agree'), {
+                terms: <a href="/terms">{t('footer.agree_terms')}</a>,
+                privacy: <a href="/privacy">{t('footer.agree_privacy')}</a>,
+                yt_terms: (
+                  <a href="https://www.youtube.com/t/terms" rel="noopener noreferrer">
+                    {t('footer.agree_yt')}
+                  </a>
+                ),
+              })}
+            </p>
           </footer>
         </div>
         <TabBar t={t} active={active} />
+        {p.askFloat && p.askFloat !== 'off' && !NO_FLOAT.has(p.page) && <AskFloat t={t} gate={p.askFloat} ring={p.askRing ?? 'off'} ctx={p.ask ?? { kind: 'page', qs: pageAsks(t) }} />}
         <HelpDialog t={t} />
         <script id="i18n-data" type="application/json">
           {raw(jsonForScript({ lang, dict: clientDict }))}

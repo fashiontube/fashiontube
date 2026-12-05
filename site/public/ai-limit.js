@@ -9,7 +9,8 @@
 //            without storage keeps it in memory.
 //   card     limitCard(): one line (used up, more at {time} ({rel}) in the viewer's own time zone), the closest videos in
 //            the library for the refused question (value first), "See all results" (/search, no limit) and "Use
-//            FashionTube in your own AI" (/agents: the library in Claude, ChatGPT, Cursor …, on their own model).
+//            FashionTube in your own AI" (/agents: the library in Claude, ChatGPT, Cursor …, on their own model), only
+//            while the agent access is on (the page's body[data-agents] is not "off"; AGENT_ACCESS, views/layout.tsx).
 //   counts   Nothing here prints a number of answers: the notice near the end of the day is "almost used up", not "N
 //            left".
 //   videos   searchVideos(q): the first cards of GET /search?q= (the page "See all results" opens: edge-cached HTML,
@@ -453,8 +454,9 @@ function goRow(href, iconNode, label, sub) {
 /**
  * The card for a refused question. o = {lang, scope: "ip"|"site", resets_at, q, search: show "See all results" and the
  * closest videos (false on the search page itself, where both are already there), extra: one more line (the watch page's
- * transcript note), videos: [{video_id, title, channel, dur}] already known (skips the fetch)}. A remembered limit
- * (limitFromReply's entry) can be spread into o.
+ * transcript note), videos: [{video_id, title, channel, dur}] already known (skips the fetch), agents: offer "Use
+ * FashionTube in your own AI" (default: agentsOn(), what the page says)}. A remembered limit (limitFromReply's entry)
+ * can be spread into o.
  *
  * In three parts, value first: (1) when answers come back (a closed ring: today's are used); (2) the library's closest
  * videos for the question, with "See all results" beside them; (3) "Use FashionTube in your own AI" as a quiet row.
@@ -498,12 +500,18 @@ export function limitCard(o) {
     }
   }
   const next = el('div', 'ai-limit__next')
-  const go = el('ul', 'ai-limit__go')
-  go.append(goRow('/agents', plugIcon(), lt(lang, 'own_ai'), lt(lang, 'own_ai_sub')))
-  next.append(go)
-  card.append(next)
+  if (o.agents ?? agentsOn()) {
+    const go = el('ul', 'ai-limit__go')
+    go.append(goRow('/agents', plugIcon(), lt(lang, 'own_ai'), lt(lang, 'own_ai_sub')))
+    next.append(go)
+  }
+  if (next.childElementCount) card.append(next)
   return card
 }
+
+/** The agent access is on for this page: its body does not say data-agents="off" (views/layout.tsx; AGENT_ACCESS). A page
+ *  kept from before the switch, or no document (tests), reads as on. */
+export const agentsOn = () => globalThis.document?.body?.dataset?.agents !== 'off'
 
 /** The notice once 80% of today's answers are used ("almost used up · more at …") or after the last one ("That was
  *  your last AI answer today"), as a small line with a nearly closed ring; text = the line (ai.js usageText). */

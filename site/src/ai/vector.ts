@@ -1,4 +1,4 @@
-// Retrieval behind one small interface, so the agent and /api/related2 do not care what is bound:
+// Retrieval behind one small interface, so the agent and the search page do not care what is bound:
 //   VectorizeIndex  the READ profile's index (AI_EMBED_READ, embed-model.ts: g256 = env.VEC_G256, fashiontube-videos-g256,
 //                   embeddinggemma-2 at 256 dims; cosine) + env.AI for query embeddings with the same profile. search() is HYBRID: vector
 //                   topK and FTS5 keywords, fused by RRF (rank.ts fuseHybrid), so exact names (Margiela, SS25) and
@@ -16,7 +16,7 @@
 //                   similar() reads the seeds' stored vectors from the same index: a seed that is only in the other
 //                   profile's index (a new video during a backfill) is skipped, and with none found it returns []. It
 //                   stays on Vectorize's approximate scores: it ranks stored vectors against their own mean, takes no
-//                   floor, and only the order matters (related2, recommend).
+//                   floor, and only the order matters (recommend).
 //   FtsIndex        dev fallback and kill switch (AI_VECTOR=off), and the read profile's index not bound: keywords only;
 //                   similar() = channel + shared-entity overlap (lib/db related()).
 // Selection: the read profile's index and AI bound, AI_VECTOR != off, and not the mock (AI_PROVIDER=mock, or auto on

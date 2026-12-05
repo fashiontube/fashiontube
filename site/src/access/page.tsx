@@ -21,6 +21,7 @@ export const MCP_URL = `${SITE}/mcp`
 
 const CSS = `
 .agents .prose { max-width: 760px; }
+.agents .agents__paused { padding: 12px 14px; border-radius: var(--radius-s); background: var(--bg-2); color: var(--text); }
 .agents h2 { margin: 36px 0 12px; font-size: 20px; }
 .agents h3 { margin: 22px 0 8px; font-size: 16px; }
 .agents ol, .agents ul { margin: 0 0 14px 22px; color: var(--text-2); line-height: 1.6; }
@@ -93,12 +94,19 @@ function httpPaths(limits: Limits): Record<string, string> {
   return out
 }
 
-export const AgentsPage = ({ limits }: { limits: Limits }) => {
+/** paused: AGENT_ACCESS is off (./switch.ts): the page says so first, in one sentence; the rest describes the access as
+ *  it is when on, unchanged, so turning the switch back on restores the page whole. */
+export const AgentsPage = ({ limits, paused = false }: { limits: Limits; paused?: boolean }) => {
   const paths = httpPaths(limits)
   return (
     <div class="agents">
       <PageHead title="Connect your AI agent to FashionTube" kicker="For AI agents" />
       <div class="prose">
+        {paused && (
+          <p class="agents__paused" role="note">
+            <strong>Paused:</strong> agent access is switched off while YouTube reviews it, so the MCP server and the JSON API described below do not answer for now.
+          </p>
+        )}
         <p>
           FashionTube is a fashion video database for everyone who loves, studies or works in fashion: more than 1.2 million videos from 3,874 YouTube channels
           chosen by a written standard. Runway shows, reviews and criticism, interviews, documentaries, history, craft and tutorials, beauty. Videos are labeled

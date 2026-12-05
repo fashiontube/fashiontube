@@ -1321,14 +1321,19 @@ async function phaseLabel(env: IngestEnv, cfg: Cfg, usage: Usage, rep: IngestRep
   usage.add('ai_in', rep.label.in_tok)
   usage.add('ai_out', rep.label.out_tok)
   rep.label.usd = usdOf(rep.label)
+  // the Shorts' calls are counted before any write as well: counted after the long videos' write, a write that threw
+  // (D1 refusing work, a batch that keeps failing) left them out of INGEST_SHORTS_LABEL_DAY, and as their attempts were
+  // not counted either the same Shorts were sent and paid for again every run (audit 2026-12-04)
+  if (rep.shorts) {
+    const s = rep.shorts.label
+    usage.add('shorts_label', shorts.answered)
+    usage.add('shorts_ai_in', s.in_tok)
+    usage.add('shorts_ai_out', s.out_tok)
+    s.usd = usdOf(s)
+  }
   await writeVideos(db, long.finals, rep, labelStatements(db, long))
   for (const [why, list] of Object.entries(long.skips)) await removeVideos(env, list, why, rep) // label drops it (export: label_skipped)
   if (!rep.shorts) return
-  const s = rep.shorts.label
-  usage.add('shorts_label', shorts.answered)
-  usage.add('shorts_ai_in', s.in_tok)
-  usage.add('shorts_ai_out', s.out_tok)
-  s.usd = usdOf(s)
   await writeShorts(db, shorts.finals, rep, labelStatements(db, shorts))
   // dropped by the label (export: label_skipped_shorts): nothing is in videos yet, so this remembers the skip
   for (const [why, list] of Object.entries(shorts.skips)) await removeVideos(env, list, why, rep)
@@ -1370,14 +1375,16 @@ async function phaseRefresh(env: IngestEnv, cfg: Cfg, yt: YouTube, usage: Usage,
     return null
   })
   if (lag) Object.assign(rep.refresh, refreshLag(lag, nowMs))
-  // channels: due after INGEST_REFRESH_DAYS, 50 per run (1 unit)
+  // channels: due after INGEST_REFRESH_DAYS, 50 per run (1 unit). A channel marked gone is asked again too (audit
+  // 2026-12-04: one reply without it stopped its feed and its refresh for good; found again, it is polled again)
   if (yt.left() >= 1) {
     const due = await all<{ channel_id: string }>(db, `SELECT c.channel_id FROM channels c LEFT JOIN ingest_channels s ON s.channel_id = c.channel_id
-      WHERE COALESCE(s.gone, 0) = 0 AND (s.api_at IS NULL OR s.api_at < ?1) ORDER BY s.api_at IS NOT NULL, s.api_at LIMIT 50`,
+      WHERE (s.api_at IS NULL OR s.api_at < ?1) ORDER BY s.api_at IS NOT NULL, s.api_at LIMIT 50`,
     iso(nowMs - cfg.refreshDays * DAY_MS))
     if (due.length) {
       const data = await yt.get('channels', { part: 'snippet,statistics', id: due.map((d) => d.channel_id).join(',') })
-      if (data) {
+      // a 404 (yt.get answers {items: [], notFound: true}) says nothing about these channels: nothing is marked gone
+      if (data && !data.notFound) {
         const got = new Map<string, Json>((data.items ?? []).map((it: Json) => [it.id as string, it]))
         const upd = [...got.values()].map((it) => ({
           id: it.id, name: it.snippet?.title ?? null, thumb: bestThumb(it.snippet?.thumbnails),
@@ -1564,7 +1571,7 @@ export async function ingestStatus(env: IngestEnv) {
       ai_in: usage.get('ai_in'), ai_out: usage.get('ai_out'), rss: usage.get('rss') },
     staging: await q(`SELECT state, COUNT(*) AS n FROM ingest_videos GROUP BY state`),
     channels: (await q(`SELECT COUNT(*) AS polled, SUM(rss_fails > 0) AS failing, SUM(gone) AS gone, MIN(rss_at) AS oldest_poll FROM ingest_channels`))[0],
-    refresh: (await q(`SELECT SUM(fetched_at IS NULL) AS never, SUM(fetched_at < datetime('now', '-30 days')) AS over_30d, MIN(fetched_at) AS oldest FROM videos`))[0],
+    refresh: (await q(`SELECT SUM(fetched_at IS NULL) AS never, SUM(fetched_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-30 days')) AS over_30d, MIN(fetched_at) AS oldest FROM videos`))[0],
     pending_names: (await q(`SELECT COUNT(*) AS n FROM entity_pending`))[0],
     labels: (await q(`SELECT COUNT(*) AS n FROM labels`))[0],
     // new Shorts (INGEST_SHORTS); waiting ones are staging fetch_short / label_short above

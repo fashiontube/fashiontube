@@ -6,7 +6,9 @@
 //   watch-page related list: from video -> opened video (+ position), home Shorts row -> opened Short (+ position)
 //   watch:  watch.js and shorts.js register collectors (watch time, plays, ends, 30-second segments) via onFlush()
 const ENDPOINT = '/api/b'
-const MAX_BATCH = 50
+// the server reads at most 20 events a body (src/lib/behavior.ts MAX_EVENTS): a larger batch lost its last events, the
+// watch collectors' among them (audit 2026-12-04)
+const MAX_BATCH = 20
 
 export const enabled = (() => {
   try {

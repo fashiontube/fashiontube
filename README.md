@@ -1,6 +1,6 @@
 # FashionTube
 
-FashionTube is a fashion video database for everyone who loves, studies or works in fashion, and a fashion expert you can plug into your own AI agent: **https://fashiontube.org**
+FashionTube is a fashion video database for everyone who loves, studies or works in fashion, and the fashion expert built on it: **https://fashiontube.org**
 
 It holds more than 1.2 million videos from 3,874 YouTube channels chosen by a written standard: runway shows, criticism, interviews, documentaries, fashion history, craft, beauty. A language model labels the videos with what they are and the names in them (houses, designers, people, seasons, items, techniques), so you can search by meaning as well as by keyword. New uploads are added every day. This repository is how it is made: the channel list, the standard that chose the channels, the labeling rules and the code.
 
@@ -17,6 +17,8 @@ Watching, search and Shorts are free and need no account. AI answers on the site
 The optional paid plans of fashiontube.org are not part of this repository: [docs/PAYMENTS.md](docs/PAYMENTS.md).
 
 ### 2. Plug the fashion expert into your agent
+
+**Paused on fashiontube.org since 5 December 2026**: the MCP server and the JSON API are switched off until YouTube's API compliance review approves them. The steps below are how they work when they are on; the code is in this repository (`site/src/access/`, switch `AGENT_ACCESS` in `site/wrangler.jsonc`), so your own copy can run them.
 
 FashionTube runs an MCP server. Add its address to your agent and the agent can search the videos, look up a house, a designer or a season, see what is new and put together a watch list on a topic. Your agent's model does the thinking; FashionTube gives it the videos, the names and the links. Free, read-only, no key, no account.
 
@@ -74,7 +76,7 @@ curl 'https://fashiontube.org/api/v1/search?q=margiela+tabi&limit=3'
 
 ### 3. Call the JSON API
 
-The same eight tools answer plain GET requests under `https://fashiontube.org/api/v1`. No key.
+Paused on fashiontube.org with the MCP server (above). The same eight tools answer plain GET requests under `https://fashiontube.org/api/v1`. No key.
 
 ```bash
 curl 'https://fashiontube.org/api/v1/search?q=margiela+tabi&limit=1'
@@ -147,7 +149,7 @@ npm run dev                                               # http://127.0.0.1:878
 
 ## What is not open, and why
 
-The video database itself, the 1.2 million rows of titles, descriptions, labels and vectors, is not offered as a download. It is built from YouTube API data, and YouTube's terms do not allow redistributing that in bulk; the site's [terms](https://fashiontube.org/terms) ask the same of anyone using the API. It is fully searchable through the site, the MCP server and the JSON API, and the code here builds your own copy from the channel list, with your own YouTube API key and a model to label the videos.
+The video database itself, the 1.2 million rows of titles, descriptions, labels and vectors, is not offered as a download. It is built from YouTube API data, and YouTube's terms do not allow redistributing that in bulk; the site's [terms](https://fashiontube.org/terms) ask the same of anyone using the API. It is fully searchable through the site (and through the MCP server and the JSON API while they are on), and the code here builds your own copy from the channel list, with your own YouTube API key and a model to label the videos.
 
 ## Licences
 
@@ -264,7 +266,7 @@ npm test                                    # every test suite
 2. **Routes.** `routes` points at fashiontube.org. Put your own domain there, or remove it and use the `workers.dev` address.
 3. **Mail.** `MAIL_FROM` and the `send_email` sender are addresses at fashiontube.org. Use an address on a domain of yours.
 4. **Accounts.** `ACCOUNTS_OPEN` is on; set it to `"0"` to leave accounts out.
-5. **The daily update and the agent access.** Both are on (`INGEST_ENABLED` and `AGENT_ACCESS` are `"1"`). Set `INGEST_ENABLED` to `"0"` until your database is loaded.
+5. **The daily update and the agent access.** The daily update is on (`INGEST_ENABLED` is `"1"`): set it to `"0"` until your database is loaded. The agent access is off on fashiontube.org until YouTube's review approves it (`AGENT_ACCESS` is `"0"`): `"1"` serves `/mcp` and `/api/v1` and puts it back on the pages that offer it.
 6. **Who you are.** Your own `TURNSTILE_SITE_KEY`, the contact address in `site/src/lib/contact.ts`, and your own name and logo ([Licences](#licences)).
 
 Then apply the migrations (`wrangler d1 migrations apply DB --remote` and `wrangler d1 migrations apply USERS --remote`), import the export (`site/seed/*.sql`), set the secrets (`YOUTUBE_API_KEY` for the daily update, `ADMIN_TOKEN` for the admin routes, `TURNSTILE_SECRET` for the bot check on AI routes, `AUTH_SECRET` for accounts), create the metadata indexes of the Vectorize index, and run `wrangler deploy`. All daily caps are variables in `wrangler.jsonc`.
@@ -274,6 +276,6 @@ Then apply the migrations (`wrangler d1 migrations apply DB --remote` and `wrang
 - **No ranking by YouTube view or like counts.** Home shelves are ordered by the channel's score on the standard and by recency; search is ordered by how well a video matches the query. Nothing is computed from YouTube statistics (YouTube Developer Policies III.E.4), and the agent access returns none.
 - **Stored API data is refreshed or deleted within 30 days.** The daily update re-fetches every stored video within that window, and a video that is gone, private or no longer embeddable leaves the site. A video is removed only after two API replies agree that it is gone. What the site made of a removed video itself, its labels and search vectors, is kept privately and never shown.
 - **Made For Kids videos are not tracked.** The site keeps anonymous, aggregated viewing statistics (no stored IP address, no cookie, no id, nothing at all when the browser sends Global Privacy Control or Do Not Track). Watch statistics are collected only for videos known not to be Made For Kids.
-- **Watching stays free.** Watching, search, Shorts and the agent access are free and need no account.
+- **Watching stays free.** Watching, search, Shorts and the agent access (when it is on) are free and need no account.
 - **YouTube's player, untouched.** Videos play in the official embedded player. Nothing is drawn over it, and nothing is downloaded, re-hosted, cut or stripped of ads.
 - **Not affiliated with YouTube.** FashionTube is independent of YouTube and Google.

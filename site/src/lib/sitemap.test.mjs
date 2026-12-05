@@ -178,8 +178,9 @@ test('lastmod: only a real past time, to the second in UTC; never now, never inv
 
 test('the pages file: structural pages only, not account, search, ask, legal pages, play pages or noindex pages', () => {
   const paths = sm.staticPaths({ AGENT_ACCESS: '1' })
-  assert.equal(paths.length, 6 + 1 + 6 + 26 + 26)
-  for (const p of ['/', '/browse', '/live', '/shorts', '/guides', '/about', '/agents', '/s/runway', '/t/A', '/t/Z?view=channels']) assert.ok(paths.includes(p), p)
+  // + the name index pages and their chips (5 + 1 + 6: lib/name-index.ts indexPaths)
+  assert.equal(paths.length, 6 + 1 + 6 + 26 + 26 + 12)
+  for (const p of ['/', '/browse', '/live', '/shorts', '/guides', '/about', '/agents', '/s/runway', '/t/A', '/t/Z?view=channels', '/names/houses', '/names/seasons?kind=style']) assert.ok(paths.includes(p), p)
   for (const p of ['/account', '/search', '/ask', '/privacy', '/terms', '/foryou', '/later', '/history', '/guides/play', '/lab', '/healthz']) assert.ok(!paths.includes(p), p)
   assert.ok(!sm.staticPaths({ AGENT_ACCESS: '0' }).includes('/agents'), '/agents answers 404 while agent access is off')
   // every one of them is allowed by robots.txt
@@ -234,7 +235,7 @@ test('a full pass: files by rowid range, the listed URLs only, lastmod where kno
   const longListed = [...Array(25_000).keys()].map((i) => i + 1).filter((i) => !isChannelOnly(i) && !isShort(i)).length
   assert.equal(st.urls.videos, longListed)
   assert.equal(st.urls.total, st.urls.pages + st.urls.channels + st.urls.names + st.urls.videos + st.urls.shorts)
-  assert.equal(st.urls.pages, 65)
+  assert.equal(st.urls.pages, 65 + 12) // + the name index pages and their chips
   for (const name of fileNames(w)) assert.ok(readFile(w, name).urls.length <= 50_000)
 })
 

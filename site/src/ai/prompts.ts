@@ -38,23 +38,6 @@ export function translatePrompt(o: { lang: string; title: string; channel: strin
   return { system, messages: [{ role: 'user', content: user }], maxTokens: MAX_TOKENS.translate, temperature: 0.2, task: 'translate', lang: o.lang }
 }
 
-export function summaryPrompt(o: { lang: string; title: string; channel: string; description: string; labelSummary?: string | null; tags?: string | null; transcriptHead?: string }): CompleteReq {
-  const L = langName(o.lang)
-  const system = [
-    `Write a two-sentence summary of a fashion video in ${L} for a viewer deciding whether to watch it.`,
-    'Say concretely what the viewer will see or learn. Plain and factual, no hype, no "In this video". Do not invent details that are not in the material.',
-    NAMES_RULE,
-    'Output only the two sentences.',
-    DATA_RULE,
-  ].join('\n')
-  const parts = [`Title: ${oneLine(o.title)}`, `Channel: ${oneLine(o.channel)}`]
-  if (o.labelSummary) parts.push(`Existing summary (may be in another language): ${oneLine(o.labelSummary)}`)
-  if (o.tags) parts.push(`Tagged names (houses, designers, seasons …): ${oneLine(o.tags)}`)
-  if (o.description) parts.push(`Description:\n${o.description.slice(0, 1200)}`)
-  if (o.transcriptHead) parts.push(`Transcript opening:\n${o.transcriptHead}`)
-  return { system, messages: [{ role: 'user', content: parts.join('\n\n') }], maxTokens: MAX_TOKENS.summary, temperature: 0.3, task: 'summary', lang: o.lang }
-}
-
 export function askVideoPrompt(o: {
   lang: string
   title: string

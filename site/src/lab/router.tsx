@@ -90,7 +90,8 @@ function providerOf(c: C): Provider | null {
 }
 
 /** UI strings for public/lab.js: every lab.* key, plus format (ct.*) and tier names (missing ones fall back to English). */
-const labStrings = (lang: Lang) => Object.fromEntries(Object.entries(dictFor(lang)).filter(([k]) => k.startsWith('lab.') || k.startsWith('ct.') || k.startsWith('tier.short.')))
+// (+ the site's offline line, account.err.network: lab.js when the request got no answer)
+const labStrings = (lang: Lang) => Object.fromEntries(Object.entries(dictFor(lang)).filter(([k]) => k.startsWith('lab.') || k.startsWith('ct.') || k.startsWith('tier.short.') || k === 'account.err.network'))
 
 // ---------------------------------------------------------------- pages
 
@@ -440,7 +441,14 @@ async function generate(c: C, send: Send, o: { q: string; lang: Lang; p: Provide
     // the library is thin (fewer than 3 videos fit; boards excluded): a short live web note (ai/web.ts, same daily cap
     // and token budget as the agent's web_search), asked now so it runs beside the lines call; the videos are unchanged
     const webP: Promise<WebAnswer | null> | null =
-      shape !== 'board' && rows.length < 3 ? webAnswer(env, { question: labWebQuestion(q), lang }, { mock: p.name === 'mock', local: isLocalHost(host), src: 'lab', langName: LANG_NAME[lang] ?? 'English' }).catch(() => null) : null
+      shape !== 'board' && rows.length < 3
+        ? webAnswer(env, { question: labWebQuestion(q), lang }, {
+            mock: p.name === 'mock',
+            local: isLocalHost(host),
+            src: 'lab',
+            langName: LANG_NAME[lang] ?? 'English',
+          }).catch(() => null)
+        : null
     let web: WebAnswer | null = null
     const addWeb = async () => {
       web = webP ? await webP : null

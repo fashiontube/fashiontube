@@ -6,7 +6,7 @@ Last revised 2026-11-17, to match the list as it is since the tiers were re-lett
 
 In one sentence: **a channel first passes five hard gates, then gets a score out of 100 from five parts, and the score decides its band: featured, listed or reserve.** The A–Z tiers file a channel by who it is. Country, language, gender and subcategory are recorded as fields, not as extra tiers.
 
-Two terms used throughout: a **tier** is one of the 26 shelves A–Z; a **band** says how strongly a channel is recommended. There are four bands: featured, listed, reserve and not included; the published list holds the first three, stored as `featured`, `listed` and `reserve`. The site's agent API returns them as `featured`, `included` and `candidate`.
+Two terms used throughout: a **tier** is one of the 26 shelves A–Z (the site shows the tiers as channel categories; its agent API keeps the word tier); a **band** says how strongly a channel is recommended. There are four bands: featured, listed, reserve and not included; the published list holds the first three, stored as `featured`, `listed` and `reserve`. The site's agent API returns them as `featured`, `included` and `candidate`.
 
 ## 1. Hard gates (failing any one keeps the channel out)
 

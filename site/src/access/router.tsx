@@ -1,5 +1,6 @@
-// Agent access, mounted from src/index.tsx with app.route('/', accessRouter(render)). Unless AGENT_ACCESS is "1", every
-// route below but the admin one answers 404.
+// Agent access, mounted from src/index.tsx with app.route('/', accessRouter(render)). Unless AGENT_ACCESS is "1" (./switch.ts),
+// /mcp and /api/v1/* answer 404 (a short JSON "not enabled"), /agents says the access is paused (the page stays, noindex)
+// and /llms.txt leaves the access out (./llms.ts); the admin route works either way.
 //   POST /mcp                      MCP, Streamable HTTP, stateless (protocol.ts); GET / DELETE → 405; OPTIONS = CORS
 //   GET  /api/v1/search?q=&tier=&format=&channel=&since=&until=&kind=&limit=     search_videos
 //   GET  /api/v1/videos/:id                                                       get_video
@@ -11,6 +12,7 @@
 //   GET  /api/v1/guide                                                            library_guide
 //   GET  /api/v1/openapi.json · GET /api/v1                                        the description (not counted)
 //   GET  /agents                                                                  how to connect (English page)
+//   GET  /llms.txt                                                                public/llms.txt, by the switch (./llms.ts)
 //   POST /admin/agent-usage?days=7  bearer ADMIN_TOKEN → calls per tool per ET day + what was asked and not found
 // Both surfaces share one switch, the same rate limits (limits.ts: per IP per minute and per day, site-wide per day)
 // and the same KV-cached reads (data.ts). Request bodies are capped at MAX_BODY bytes (413).
@@ -24,10 +26,12 @@ import { checkArgs, INSTRUCTIONS, SERVER_INFO, TOOLS, type Args, type ChannelArg
 import { runChannel, runGuide, runListChannels, runName, runNew, runPath, runSearch, runVideo, type Ctx, type RunOut } from './data'
 import { agentLimits, recordUse, takeCall, usageReport, type Limited, type LimitCtx } from './limits'
 import { openapi } from './openapi'
+import { llmsWithoutAgents } from './llms'
 import { AgentsHead, AgentsPage, MCP_URL } from './page'
 import { errorMessage, handleMcpHttp, type JsonObject, type McpHost } from './protocol'
 import { SITE } from './shape'
 import { SiteBusy } from '../lib/rate'
+import { accessOn } from './switch'
 
 type C = Context<AppEnv>
 
@@ -37,7 +41,7 @@ export const MAX_BODY = 8 * 1024
 const LIST_TTL_MS = 3_600_000
 const D1_BUSY = /D1 DB is overloaded|D1_ERROR: Network connection lost|D1 DB reset/i
 
-export const accessOn = (env: { AGENT_ACCESS?: string }) => (env.AGENT_ACCESS ?? '0').trim() === '1'
+export { accessOn }
 
 // ---------------------------------------------------------------- CORS and Origin
 
@@ -234,16 +238,32 @@ export function accessRouter(render: RenderPage) {
   // any other path under /api/v1: a JSON 404 that no cache keeps (it fell through to the site's plain 404 until 11-26)
   r.get('/api/v1/*', (c) => c.json({ error: 'not_found', message: `No such endpoint. The endpoints: ${SITE}/api/v1/openapi.json` }, 404, { 'Cache-Control': 'no-store' }))
 
+  // Off, the page stays (a browser that opens /mcp is sent here) and says first that the access is paused; it is then
+  // linked from nowhere, left out of the sitemap (lib/sitemap.ts) and not indexed.
   r.get('/agents', (c) => {
-    if (off(c)) return c.notFound()
+    const paused = off(c)
     return render(c, {
       page: 'agents',
       title: 'Connect your AI agent',
       description: 'Plug FashionTube into Claude, ChatGPT, Cursor or your own agent: an MCP server and a JSON API on a fashion video database of more than 1.2 million videos. Free, no key.',
-      head: <AgentsHead />,
+      head: (
+        <>
+          <AgentsHead />
+          {paused && <meta name="robots" content="noindex" />}
+        </>
+      ),
       scripts: ['/agents.js'],
-      children: <AgentsPage limits={agentLimits(c.env)} />,
+      children: <AgentsPage limits={agentLimits(c.env)} paused={paused} />,
     })
+  })
+
+  // /llms.txt: public/llms.txt, which wrangler.jsonc sends through the Worker (assets.run_worker_first): as it is while
+  // the access is on, without it while it is off (./llms.ts). A file that is not there answers as the assets would.
+  r.get('/llms.txt', async (c) => {
+    const file = await c.env.ASSETS.fetch(new URL('/llms.txt', c.req.url))
+    if (!file.ok) return new Response(file.body, { status: file.status, headers: { 'Cache-Control': 'no-store' } })
+    const text = await file.text()
+    return new Response(off(c) ? llmsWithoutAgents(text) : text, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=300' } })
   })
 
   // calls per tool per ET day, and what agents asked that the library answered poorly (admin; works with the switch off)

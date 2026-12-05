@@ -98,13 +98,14 @@ function scripted(first) {
   }
 }
 
-/** One question through runAgent: the result, what the model was sent, the statements run. */
+/** One question through runAgent: the result, what the model was sent, the statements run. `history`: the conversation
+ *  before it; `input`: more of runAgent's input. */
 async function run(question, o = {}) {
   const { d1, db, sql } = fakeD1()
   seed(db)
   const m = scripted(o.first)
   const ctx = { db: d1, index: new M.FtsIndex(d1), lang: o.lang ?? 'en', profile: null, seen: new Map(), usage: { embedTokens: 0 }, now: Date.now(), web: null, floor: 0.76, margin: 0.02, env: {} }
-  const res = await M.runAgent(m.p, ctx, { messages: [{ role: 'user', content: question }], lang: o.lang ?? 'en' })
+  const res = await M.runAgent(m.p, ctx, { messages: [...(o.history ?? []), { role: 'user', content: question }], lang: o.lang ?? 'en', ...(o.input ?? {}) })
   return { res, sent: m.seen, sql }
 }
 
@@ -183,3 +184,4 @@ test('agent: a season alone is labelled as the season as a whole; the model may 
   assert.match(after, /Search "Dior FW24 runway": 0 videos\. Nothing in the library matches this search\./)
   assert.match(after, /Lookups left: 1\./)
 })
+

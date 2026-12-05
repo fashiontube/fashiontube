@@ -377,10 +377,12 @@ export async function webAnswer(env: Env, input: WebInput, opts: WebOpts = {}): 
   const now = opts.now ?? Date.now()
   const day = etDayOf(now)
   const cap = webCap(env)
-  const used = cap > 0 ? await webUsedToday(env, now) : 0
+  // counted on the shared cap (KV web:<day>:calls), or on an allowance of its own
+  let shared = true
+  const used = shared && cap > 0 ? await webUsedToday(env, now) : 0
   const log = (a: WebAnswer) =>
-    console.log(JSON.stringify({ evt: 'web', src: opts.src ?? '', ok: a.ok, ...(a.reason ? { reason: a.reason } : {}), searches: a.searches, fetches: a.fetches, tin: a.inTokens, tout: a.outTokens, ms: a.ms, sources: a.sources.length, link: !!input.url, used: used + a.searches + a.fetches, cap }))
-  if (cap <= 0 || used >= cap) {
+    console.log(JSON.stringify({ evt: 'web', src: opts.src ?? '', ok: a.ok, ...(a.reason ? { reason: a.reason } : {}), searches: a.searches, fetches: a.fetches, tin: a.inTokens, tout: a.outTokens, ms: a.ms, sources: a.sources.length, link: !!input.url, used: used + a.searches + a.fetches, cap, ...(shared ? {} : { own: true }) }))
+  if (shared && (cap <= 0 || used >= cap)) {
     const a = none('cap')
     log(a)
     return a
@@ -443,7 +445,7 @@ export async function webAnswer(env: Env, input: WebInput, opts: WebOpts = {}): 
     // a timed-out call may still be billed upstream: count a typical round (2 searches) against the cap
     a = none(timeout ? 'timeout' : 'error', Date.now() - t0, timeout ? { searches: 2 } : {})
   }
-  await countCalls(env, day, a.searches + a.fetches, used)
+  if (shared) await countCalls(env, day, a.searches + a.fetches, used)
   log(a)
   return a
 }
@@ -463,12 +465,24 @@ export type WebHook = {
  * (a page's own instructions cannot make it read other URLs); a link in the latest message is used even if the model
  * leaves it out.
  */
-export async function webHook(env: Env, o: { mock?: boolean; local?: boolean; lang: string; langName: string; userTexts: string[]; src?: string; fetch?: typeof fetch; now?: number }): Promise<WebHook | null> {
+export type WebHookOpts = {
+  mock?: boolean
+  local?: boolean
+  lang: string
+  langName: string
+  userTexts: string[]
+  src?: string
+  fetch?: typeof fetch
+  now?: number
+}
+export async function webHook(env: Env, o: WebHookOpts): Promise<WebHook | null> {
   const mode = webMode(env, o)
   if (mode === 'off') return null
   if (mode === 'live') {
     const cap = webCap(env)
-    if (cap <= 0 || (await webUsedToday(env, o.now)) >= cap) return null
+    // calls of its own with room: offered whatever the shared cap says
+    let room = false
+    if (!room && (cap <= 0 || (await webUsedToday(env, o.now)) >= cap)) return null
   }
   const allowed = new Set(o.userTexts.flatMap(urlsIn))
   const pasted = urlsIn(o.userTexts[o.userTexts.length - 1] ?? '')
@@ -484,7 +498,14 @@ export async function webHook(env: Env, o: { mock?: boolean; local?: boolean; la
       const want = a.url ? cleanUrl(a.url) : null
       const url = want && allowed.has(want) ? want : (pasted[0] ?? null)
       const question = oneLine(a.query || o.userTexts[o.userTexts.length - 1] || '')
-      result = await webAnswer(env, { question, lang: o.lang, url }, { mock: o.mock, local: o.local, src: o.src ?? 'agent', langName: o.langName, fetch: o.fetch, now: o.now })
+      result = await webAnswer(env, { question, lang: o.lang, url }, {
+        mock: o.mock,
+        local: o.local,
+        src: o.src ?? 'agent',
+        langName: o.langName,
+        fetch: o.fetch,
+        now: o.now,
+      })
       return result
     },
   }

@@ -118,6 +118,8 @@ export type AgentResult = {
   /** subjects the library had nothing on, and names an answer listed that it could not show (counted per day with
    *  bridge-db recordWanted, never in the answer) */
   wanted: string[]
+  /** the question had more subjects than this many searches (subjects.ts capped): the answer left the rest out */
+  capped?: number
   degraded?: boolean // answer assembled by the server (model failed or would not finish)
   timings: AgentTimings
   debug: AgentDebug
@@ -269,12 +271,18 @@ async function namedEntities(ctx: ToolCtx, names: string[]): Promise<EntityHit[]
 /** news / red carpet / street style / "latest": the newest Shorts first. */
 const NEWEST_FIRST = /\b(news|latest|newest|recent|this week|today|red carpet|street style|met gala|premiere|awards?)\b|最新|新闻|新聞|红毯|紅毯|街拍|本周|本週|这周|這週/i
 
-export async function runAgent(p: Provider, ctx: ToolCtx, input: { messages: Msg[]; lang: Lang; reasoning?: 'none' }, hooks: AgentHooks = {}): Promise<AgentResult> {
+export type AgentInput = {
+  messages: Msg[]
+  lang: Lang
+  reasoning?: 'none'
+}
+
+export async function runAgent(p: Provider, ctx: ToolCtx, input: AgentInput, hooks: AgentHooks = {}): Promise<AgentResult> {
   const t0 = Date.now()
   const stages: Record<string, number> = {}
   const stage = (k: string, since: number) => (stages[k] = Date.now() - since)
   ctx.hooks = hooks
-  const msgs = normalizeMessages(input.messages)
+  let msgs = normalizeMessages(input.messages)
   if (!msgs.length || msgs[msgs.length - 1].role !== 'user') throw new Error('agent: the last message must be from the user')
   const question = msgs[msgs.length - 1].content
   ctx.question = question
@@ -404,7 +412,8 @@ export async function runAgent(p: Provider, ctx: ToolCtx, input: { messages: Msg
   // the library searches for the question's subjects (subjects.ts): one per house, designer, person or event it names,
   // with its season, or the question's own words; instructions to the assistant are left out of every search. They run
   // side by side and count as one lookup.
-  const plan: SubjectPlan | null = (route.kind === 'seed' || route.kind === 'web') && route.lib && !route.url ? planSubjects(question, await questionEntities(ctx)) : null
+  let searchCap = MAX_SUBJECTS
+  const plan: SubjectPlan | null = (route.kind === 'seed' || route.kind === 'web') && route.lib && !route.url ? planSubjects(question, await questionEntities(ctx), searchCap) : null
   const libs: ToolCall[] = plan
     ? plan.subjects.map((s) => ({ tool: 'search_videos', args: { query: s.query, k: subjectK(plan.subjects.length), match: plan.split ? 'subject' : 'all' } }))
     : []
@@ -658,6 +667,7 @@ export async function runAgent(p: Provider, ctx: ToolCtx, input: { messages: Msg
     timings,
     debug: { route: route.why, form: route.form, strength, web: webState, ...(webWhy ? { web_why: webWhy } : {}), qlang, ...(vector ? { vector } : {}), stages, raw_head: rawHead, raw: rawText, lookups: lookupLog },
     ...(degraded ? { degraded } : {}),
+    ...(plan?.capped ? { capped: plan.subjects.length } : {}),
   }
 }
 

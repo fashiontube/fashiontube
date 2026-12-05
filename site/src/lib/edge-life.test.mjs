@@ -134,15 +134,22 @@ test('a watch page and a Shorts page are stored for 7 days; the visitor is told 
     const copies = copiesOf(path)
     assert.equal(copies.length, 1, path)
     assert.equal(header(copies[0][1], 'cache-control'), 'public, s-maxage=604800', path)
-    // the key: path, language, rail, ASSET_VERSION and the switches; no user agent
+    // the key: path, language, rail, ASSET_VERSION and the switches (the agent access is off by default: __ag=0); no
+    // user agent
     const key = new URL(copies[0][0])
-    assert.deepEqual([...key.searchParams.keys()].sort(), ['__lang', '__rail', '__v'], path)
+    assert.deepEqual([...key.searchParams.keys()].sort(), ['__ag', '__lang', '__rail', '__v'], path)
+    assert.equal(key.searchParams.get('__ag'), '0')
   }
   await get(env, '/t/K')
   assert.equal(header(copiesOf('/t/K')[0][1], 'cache-control'), 'public, s-maxage=86400')
   // every user agent gets the same copy
   const bot = await get(env, `/v/${LONG}`, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)' } })
   assert.equal(bot.headers.get('x-cache'), 'HIT')
+  // the agent access on: the keys as before it had a switch, and a copy made while it was off is not served
+  const on = await get({ ...env, AGENT_ACCESS: '1' }, `/v/${LONG}`)
+  assert.equal(on.headers.get('x-cache'), 'MISS')
+  const keys = copiesOf(`/v/${LONG}`).map(([k]) => [...new URL(k).searchParams.keys()].sort().join(','))
+  assert.deepEqual(keys.sort(), ['__ag,__lang,__rail,__v', '__lang,__rail,__v'])
 })
 
 test('a 2-day-old copy is a HIT after one primary-key read; the next request in the same data centre reads nothing', async () => {

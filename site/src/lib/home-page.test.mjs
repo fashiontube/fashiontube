@@ -240,3 +240,90 @@ test('watches and reselling (2026-11-29): behind every other card on the home sh
   assert.equal(feed.length, 50)
   assert.deepEqual(feed.slice(-2).sort(), [VID('s', 0), VID('s', 5)].sort())
 })
+
+/** The name sections of one page: per section title, its tiles (slug, cover, count line) or its pills (slugs). */
+async function nameSections(env, lang) {
+  const pending = []
+  const ctx = { waitUntil: (p) => void pending.push(p), passThroughOnException() {} }
+  const res = await M.app.fetch(new Request('http://localhost/', { headers: { cookie: `lang=${lang}` } }), env, ctx)
+  const html = await res.text()
+  await Promise.all(pending)
+  const out = {}
+  for (const part of html.split('<section class="section"').slice(1)) {
+    const title = /<h2 class="section__title">([^<]*)</.exec(part)?.[1]
+    const tiles = [...part.matchAll(/class="tile tile--name" href="\/e\/([^"]+)"[\s\S]*?vi_webp\/([^/]+)\/hq720[\s\S]*?class="tile__count">([\s\S]*?)<\/span>/g)]
+    const pills = [...part.matchAll(/class="chip chip--entity" href="\/e\/([^"]+)"/g)].map((m) => m[1])
+    if (tiles.length) out[title] = { tiles: tiles.map((m) => ({ slug: m[1], cover: m[2], count: m[3].replace(/<!-- -->/g, '') })) }
+    else if (pills.length) out[title] = { pills }
+  }
+  return out
+}
+
+test('name shelves (2026-11-29): picture tiles of fashion houses, the latest seasons first; a value from before keeps its pills', async () => {
+  const { env, kv, DB } = world()
+  await DB.prepare(`UPDATE videos SET cats = 'apparel' WHERE video_id LIKE 'r%'`).run()
+  await DB.prepare(`UPDATE videos SET cats = 'makeup' WHERE video_id LIKE 'b%'`).run()
+  const ent = async (slug, type, name, count, ids) => {
+    await DB.prepare(`INSERT INTO entities (slug, type, name, count) VALUES (?,?,?,?)`).bind(slug, type, name, count).run()
+    for (const id of ids) await DB.prepare(`INSERT INTO video_entities (slug, video_id, type) VALUES (?,?,?)`).bind(slug, id, type).run()
+  }
+  const r = (...i) => i.map((x) => VID('r', x))
+  const b = (...i) => i.map((x) => VID('b', x))
+  // four houses that show (runway videos with clothes), a beauty brand larger than all of them, one designer
+  await ent('chanel', 'house', 'Chanel', 4000, r(0, 1, 2))
+  await ent('dior', 'house', 'Dior', 3500, r(3, 4))
+  await ent('prada', 'house', 'Prada', 3000, r(5, 6))
+  await ent('gucci', 'house', 'Gucci', 2000, r(7, 8))
+  await ent('mac', 'house', 'MAC', 9000, b(0, 1, 2, 3))
+  await ent('karl-lagerfeld', 'designer', 'Karl Lagerfeld', 10, r(0))
+  // seasons (by count the oldest first), a style and an era
+  for (const [i, s] of ['SS24', 'FW24', 'SS25', 'FW25', 'SS26'].entries()) await ent(s.toLowerCase(), 'season', s, 900 - i * 100, r(10 + i))
+  await ent('minimalism', 'style', 'minimalism', 50, r(20))
+  await ent('1990s', 'era', '1990s', 40, r(21))
+  await M.refreshHome(env)
+  const stored = JSON.parse(kv.get('home:v1')).v
+  assert.deepEqual(stored.names.houses.map((x) => x.slug), ['chanel', 'dior', 'prada', 'gucci'])
+  // the pills of before stay in the value (code from before draws them): largest first, MAC included
+  assert.deepEqual(stored.houses.map((x) => x.slug), ['mac', 'chanel', 'dior', 'prada', 'gucci'])
+  const now = await nameSections(env, 'en')
+  assert.deepEqual(now.Houses.tiles.map((x) => x.slug), ['chanel', 'dior', 'prada', 'gucci'])
+  assert.equal(now.Houses.tiles[0].count, '4,000 videos')
+  // the newest shown seasons first, then the style and the era; each tile of this shelf says what it is
+  const topics = now['Seasons, styles &amp; eras'].tiles
+  assert.deepEqual(topics.map((x) => x.slug), ['ss26', 'fw25', 'ss25', 'fw24', 'minimalism', '1990s'])
+  assert.equal(topics[0].count, 'Season · 500 videos')
+  // one designer is too few for a shelf of pictures: its pill, as before
+  assert.deepEqual(now.Designers, { pills: ['karl-lagerfeld'] })
+  // no picture twice
+  const covers = Object.values(now).flatMap((s) => (s.tiles ?? []).map((x) => x.cover))
+  assert.equal(new Set(covers).size, covers.length)
+  assert.equal(covers.length, 10)
+  // a value stored before 2026-11-29 (no names): the pills, as before
+  const box = JSON.parse(kv.get('home:v1'))
+  delete box.v.names
+  kv.set('home:v1', JSON.stringify(box))
+  const before = await nameSections(env, 'en')
+  assert.deepEqual(before.Houses, { pills: ['mac', 'chanel', 'dior', 'prada', 'gucci'] })
+  assert.ok(before['Seasons, styles &amp; eras'].pills.length > 0)
+})
+
+test('name shelves: the cron keeps the stored names for 6 hours, then computes them again', async () => {
+  const { env, kv, DB } = world()
+  await DB.prepare(`INSERT INTO entities (slug, type, name, count) VALUES ('chanel', 'house', 'Chanel', 10)`).run()
+  await DB.prepare(`UPDATE videos SET cats = 'apparel' WHERE video_id = ?`).bind(VID('r', 0)).run()
+  await DB.prepare(`INSERT INTO video_entities (slug, video_id) VALUES ('chanel', ?)`).bind(VID('r', 0)).run()
+  await M.refreshHome(env)
+  assert.deepEqual(JSON.parse(kv.get('home:v1')).v.names.houses.map((x) => x.slug), ['chanel'])
+  const age = (hours) => {
+    const box = JSON.parse(kv.get('home:v1'))
+    box.v.names.at = Date.now() - hours * HOUR
+    box.v.names.houses[0].name = 'KEPT'
+    kv.set('home:v1', JSON.stringify(box))
+  }
+  age(5)
+  await M.refreshHome(env)
+  assert.equal(JSON.parse(kv.get('home:v1')).v.names.houses[0].name, 'KEPT')
+  age(7)
+  await M.refreshHome(env)
+  assert.equal(JSON.parse(kv.get('home:v1')).v.names.houses[0].name, 'Chanel')
+})

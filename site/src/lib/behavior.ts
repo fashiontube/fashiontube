@@ -6,7 +6,10 @@
 // played, replayed and skipped (watch page and the Shorts player); per ET day, video and interface language, the same
 // plays again (so the most-watched videos can be translated into the languages their viewers read); per ET day, search
 // query -> clicked video, entity page -> clicked video, watch-page chip -> entity, related video -> opened video and home
-// Shorts row -> opened Short. Nothing per person: no IP, no cookie, no id, no user agent. The IP is used only for a
+// Shorts row -> opened Short; per ET day, how often each of the AI's entrances was used (ai/entry.ts ENTRY_KEYS: the
+// watch page's companion shown, a ready question tapped, a question of one's own sent; the Ask button opened, a ready
+// question tapped, one's own sent, per kind of page), in bh_click_day with src 'ai' and no target. Nothing per person:
+// no IP, no cookie, no id, no user agent. The IP is used only for a
 // per-minute flood limit (this isolate's memory, and the key of the rate-limit binding: lib/rate.ts, class beacon) and is
 // never written anywhere. The interface language is the one
 // the route resolved for the beacon request (middleware/lang.ts: cookie, then Accept-Language, then en).
@@ -20,6 +23,7 @@
 //  - III.A.2 / II: disclosed on /privacy (what, why, retention), not used for secondary purposes, kept 13 months.
 import { etDay } from './format'
 import { isLang } from '../i18n/langs'
+import { ENTRY_KEYS } from '../ai/entry'
 
 export const BH_RETENTION_DAYS = 395 // ~13 months (privacy page says 13 months)
 export const SEG_SECONDS = 30
@@ -41,6 +45,12 @@ const SLUG_RE = /^[\p{L}\p{N}_-]{1,80}$/u
 
 export type WatchEv = { t: 'w'; v: string; play: number; s: number; end: number; sw: number[]; sr: number[]; ss: number[] }
 export type ClickEv = { t: 'c'; src: 'search' | 'entity' | 'chip' | 'related' | 'shorts'; k: string; target: string; pos: number }
+/** One use of an AI entrance (k: one of ENTRY_KEYS). Sent from pages whose video, if any, is known not to be made for kids
+ *  (the client checks; nothing here names a video). */
+export type EntryEv = { t: 'a'; k: string }
+const ENTRY = new Set(ENTRY_KEYS)
+/** Uses of one entrance one beacon may add (a page view taps a few questions at most). */
+export const MAX_ENTRY_PER_KEY = 5
 /** Where a 'shorts' click came from (k): the home page Shorts row. */
 const SHORTS_KEYS = new Set(['home'])
 
@@ -121,7 +131,7 @@ function looksLikePhoneOrCard(s: string): boolean {
 }
 
 /** Body of POST /api/b: {"e": [...]} with watch ("w") and click ("c") events. Invalid events are dropped. */
-export function parseBeacon(text: string): (WatchEv | ClickEv)[] {
+export function parseBeacon(text: string): (WatchEv | ClickEv | EntryEv)[] {
   if (!text || text.length > MAX_BODY) return []
   let body: unknown
   try {
@@ -131,9 +141,10 @@ export function parseBeacon(text: string): (WatchEv | ClickEv)[] {
   }
   const list = (body as { e?: unknown })?.e
   if (!Array.isArray(list)) return []
-  const out: (WatchEv | ClickEv)[] = []
+  const out: (WatchEv | ClickEv | EntryEv)[] = []
   const watched = new Set<string>()
   let clicks = 0
+  const entries = new Map<string, number>()
   for (const raw of list.slice(0, MAX_EVENTS)) {
     if (!raw || typeof raw !== 'object') continue
     const e = raw as Record<string, unknown>
@@ -165,6 +176,12 @@ export function parseBeacon(text: string): (WatchEv | ClickEv)[] {
       if (k && target) {
         clicks++
         out.push({ t: 'c', src: e.src, k, target, pos: int(e.pos, 0, 500) })
+      }
+    } else if (e.t === 'a' && typeof e.k === 'string' && ENTRY.has(e.k)) {
+      const n = entries.get(e.k) ?? 0
+      if (n < MAX_ENTRY_PER_KEY) {
+        entries.set(e.k, n + 1)
+        out.push({ t: 'a', k: e.k })
       }
     }
   }
@@ -207,11 +224,20 @@ const UPSERT_LANG = `INSERT INTO bh_video_lang_day (day, video_id, lang, plays) 
  * play still counts in bh_video_day).
  * Returns the number of rows written (D1 bills rows written: one per UPSERT).
  */
-export async function writeBeacon(db: D1Database, events: (WatchEv | ClickEv)[], lang?: string | null, day = etDay()): Promise<number> {
+export async function writeBeacon(db: D1Database, events: (WatchEv | ClickEv | EntryEv)[], lang?: string | null, day = etDay()): Promise<number> {
   if (!events.length) return 0
   const playLang = isLang(lang) ? lang : null
-  const vids = [...new Set(events.flatMap((e) => (e.t === 'w' ? [e.v] : e.src === 'related' ? [e.target, e.k] : [e.target])))]
-  const slugs = [...new Set(events.filter((e): e is ClickEv => e.t === 'c' && (e.src === 'entity' || e.src === 'chip')).map((e) => e.k))]
+  // the AI's entrances: a daily total per entrance, nothing to look up (no video, no name)
+  const uses = new Map<string, number>()
+  for (const e of events) if (e.t === 'a') uses.set(e.k, (uses.get(e.k) ?? 0) + 1)
+  const rest = events.filter((e): e is WatchEv | ClickEv => e.t !== 'a')
+  const entryStmts = [...uses].map(([k, n]) => db.prepare(UPSERT_CLICK).bind(day, 'ai', k, '', n, 0))
+  if (!rest.length) {
+    if (entryStmts.length) await db.batch(entryStmts)
+    return entryStmts.length
+  }
+  const vids = [...new Set(rest.flatMap((e) => (e.t === 'w' ? [e.v] : e.src === 'related' ? [e.target, e.k] : [e.target])))]
+  const slugs = [...new Set(rest.filter((e): e is ClickEv => e.t === 'c' && (e.src === 'entity' || e.src === 'chip')).map((e) => e.k))]
   const [vr, er] = await db.batch<{ id: string; mfk: number | null }>([
     db.prepare(`SELECT v.video_id AS id, v.mfk FROM json_each(?1) j JOIN videos v ON v.video_id = j.value`).bind(JSON.stringify(vids)),
     db.prepare(`SELECT e.slug AS id, NULL AS mfk FROM json_each(?1) j JOIN entities e ON e.slug = j.value`).bind(JSON.stringify(slugs)),
@@ -223,7 +249,7 @@ export async function writeBeacon(db: D1Database, events: (WatchEv | ClickEv)[],
   const watch = new Map<string, { play: number; s: number; end: number; sw: Set<number>; sr: Set<number>; ss: Set<number> }>()
   const clicks = new Map<string, { src: string; k: string; target: string; n: number; pos: number }>()
   let secLeft = MAX_BEACON_S
-  for (const e of events) {
+  for (const e of rest) {
     if (e.t === 'w') {
       if (known.get(e.v) !== 0) continue // unknown video or not known to be "not made for kids": no tracking
       if (!watch.has(e.v) && watch.size >= MAX_WATCH_VIDEOS) continue // parseBeacon already holds to this; a caller may not
@@ -257,6 +283,7 @@ export async function writeBeacon(db: D1Database, events: (WatchEv | ClickEv)[],
     if (w.play && playLang) stmts.push(db.prepare(UPSERT_LANG).bind(day, v, playLang, w.play))
   }
   for (const c of clicks.values()) stmts.push(db.prepare(UPSERT_CLICK).bind(day, c.src, c.k, c.target, c.n, c.pos))
+  stmts.push(...entryStmts)
   if (!stmts.length) return 0
   await db.batch(stmts)
   return stmts.length

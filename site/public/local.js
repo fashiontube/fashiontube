@@ -10,7 +10,9 @@ const status = document.getElementById('local-status')
 
 async function cardsHTML(url) {
   const r = await fetch(url, { headers: { Accept: 'text/html' } })
-  return r.ok ? r.text() : ''
+  // busy (503), over a limit (429), a server error: not an empty list (render says the cards could not be loaded)
+  if (!r.ok) throw new Error(String(r.status))
+  return r.text()
 }
 
 async function cardsByIds(ids) {
@@ -53,7 +55,25 @@ function done(hasItems) {
   document.dispatchEvent(new CustomEvent('ft:content'))
 }
 
+/** The list; when its cards could not be fetched (the site busy, a limit, offline) a line saying so, never "Nothing saved
+ *  yet" over a list this browser still has, and never a list left busy (audit 2026-12-04). */
+let loadFailed = false
 async function render() {
+  try {
+    await paint()
+    if (loadFailed) status.textContent = ''
+    loadFailed = false
+  } catch {
+    loadFailed = true
+    list.innerHTML = ''
+    empty.hidden = true
+    tools(!(kind === 'later' ? state.later().length : kind === 'history' ? state.history().length : 0))
+    list.removeAttribute('aria-busy')
+    status.textContent = t('local.load_failed')
+  }
+}
+
+async function paint() {
   list.setAttribute('aria-busy', 'true')
   if (kind === 'later') {
     const ids = state.later().map((x) => x.id)
