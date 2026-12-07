@@ -1,6 +1,6 @@
 # FashionTube: notes for Claude Code sessions
 
-FashionTube is a fashion video database for everyone who loves, studies or works in fashion, and the fashion expert built on it, live at https://fashiontube.org. An AI agent plugs it in through an MCP server (`/mcp`) or a JSON API (`/api/v1`), switched by `AGENT_ACCESS` (off on fashiontube.org since 2026-12-05, until YouTube's API compliance review approves it: then `/mcp` and `/api/v1` answer 404, `/agents` says the access is paused, and About, Terms and `llms.txt` leave it out).
+FashionTube is a fashion video database for everyone who loves, studies or works in fashion, and the fashion expert built on it, live at https://fashiontube.org. An AI agent plugs it in through an MCP server (`/mcp`) or a JSON API (`/api/v1`), switched by `AGENT_ACCESS` (on at fashiontube.org; when it is off, `/mcp` and `/api/v1` answer 404, `/agents` says the access is paused, and About, Terms and `llms.txt` leave it out).
 These notes are for coding agents (and people) working in this repository. Start with `README.md`.
 
 This repository is a snapshot of a private working repository, rebuilt for each version. A change made only here is overwritten by the next snapshot: it has to be applied in the working repository, which is what the maintainers do with a pull request (`CONTRIBUTING.md`).

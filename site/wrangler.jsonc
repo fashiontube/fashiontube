@@ -266,7 +266,7 @@
     // access). "1" restores every one of them.
     // Off since 2026-12-05 (on from 2026-11-17) until YouTube's API compliance audit approves it: YouTube API Services
     // Developer Policies III.I.15, an API client must not offer an API service that gives access to YouTube API data.
-    "AGENT_ACCESS": "0",
+    "AGENT_ACCESS": "1", // on again 2026-12-07 (off 12-05 to 12-07)
     // Tool calls (MCP tools/call and /api/v1 requests; tools/list, initialize and the OpenAPI file are free). Over a cap:
     // 429 with Retry-After. KV per call: ~2 reads + 1 write (the per-IP counter), counters batched per isolate.
     "AGENT_LIMIT_IP_DAY": "3000", // per IP (IPv6 per /64) per ET day; hosted clients (Claude, ChatGPT) call from a few shared addresses

@@ -18,8 +18,6 @@ The optional paid plans of fashiontube.org are not part of this repository: [doc
 
 ### 2. Plug the fashion expert into your agent
 
-**Paused on fashiontube.org since 5 December 2026**: the MCP server and the JSON API are switched off until YouTube's API compliance review approves them. The steps below are how they work when they are on; the code is in this repository (`site/src/access/`, switch `AGENT_ACCESS` in `site/wrangler.jsonc`), so your own copy can run them.
-
 FashionTube runs an MCP server. Add its address to your agent and the agent can search the videos, look up a house, a designer or a season, see what is new and put together a watch list on a topic. Your agent's model does the thinking; FashionTube gives it the videos, the names and the links. Free, read-only, no key, no account.
 
 ```
@@ -76,7 +74,7 @@ curl 'https://fashiontube.org/api/v1/search?q=margiela+tabi&limit=3'
 
 ### 3. Call the JSON API
 
-Paused on fashiontube.org with the MCP server (above). The same eight tools answer plain GET requests under `https://fashiontube.org/api/v1`. No key.
+The same eight tools answer plain GET requests under `https://fashiontube.org/api/v1`. No key.
 
 ```bash
 curl 'https://fashiontube.org/api/v1/search?q=margiela+tabi&limit=1'
