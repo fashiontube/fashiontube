@@ -547,6 +547,44 @@ testAsync('live re-check: an ended stream becomes an archive and is queued for i
   assert.equal(JSON.parse(q(`SELECT data FROM ingest_videos WHERE video_id = 'LV1vvvvvvvv'`)[0].data).status, 'archive')
 })
 
+testAsync('live topic check: an upcoming stream about something else is channel-only, a fashion one stays, an unanswered one is asked again', async () => {
+  const sq = shortsDb()
+  const ahead = (ms) => new Date(Date.now() + ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
+  const now = ahead(0)
+  // fetched just now: the live re-check leaves them alone, so no YouTube call is made
+  sq.exec(`INSERT INTO videos (video_id, channel_id, title, published_at, scheduled_start, duration_sec, tier, band_rank, label_v, channel_only, is_short, live_status, fetched_at) VALUES
+      ('TP1ttttttttt', 'UCa', 'COKE ADDS LIFE Ep 2', '${now}', '${ahead(86_400_000)}', 0, 'P', 0, NULL, 0, 0, 'upcoming', '${now}'),
+      ('TP2ttttttttt', 'UCa', 'Dior SS27 show', '${now}', '${ahead(2 * 86_400_000)}', 0, 'P', 0, NULL, 0, 0, 'upcoming', '${now}'),
+      ('TP3ttttttttt', 'UCa', 'Untitled', '${now}', '${ahead(3 * 86_400_000)}', 0, 'P', 0, NULL, 0, 0, 'upcoming', '${now}')`)
+  const kv = new Map()
+  const RL = { get: async (k) => kv.get(k) ?? null, put: async (k, v) => void kv.set(k, v), delete: async (k) => void kv.delete(k) }
+  const asked = []
+  const AI = { run: async (_model, body) => {
+    asked.push(body.messages[1].content.split('\n').map((l) => JSON.parse(l).id))
+    return { response: '{"id":"TP1ttttttttt","rel":1}\n{"id":"TP2ttttttttt","rel":3}' }
+  } }
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async () => new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  const env = { DB: d1(sq), RL, AI, INGEST_ENABLED: '1', YOUTUBE_API_KEY: 'test', INGEST_REFRESH_MAX_PER_RUN: '0' }
+  let rep, rep2
+  try {
+    rep = await runIngest(env, { source: 'admin', n: 0 })
+    rep2 = await runIngest(env, { source: 'admin', n: 0 })
+  } finally {
+    globalThis.fetch = realFetch
+  }
+  assert.equal(rep.ok, true, rep.error)
+  assert.equal(rep.live.topic, 2)
+  assert.equal(rep.live.hidden, 1)
+  assert.deepEqual(asked, [['TP1ttttttttt', 'TP2ttttttttt', 'TP3ttttttttt'], ['TP3ttttttttt']])
+  assert.equal(rep2.ok, true, rep2.error)
+  assert.deepEqual(sq.prepare(`SELECT video_id, fashion_relevance AS rel, channel_only FROM videos WHERE video_id LIKE 'TP%' ORDER BY video_id`).all().map((r) => ({ ...r })), [
+    { video_id: 'TP1ttttttttt', rel: 1, channel_only: 1 },
+    { video_id: 'TP2ttttttttt', rel: 3, channel_only: 0 },
+    { video_id: 'TP3ttttttttt', rel: null, channel_only: 0 },
+  ])
+})
+
 testAsync('one channel\'s upload list that cannot be read (403) fails that call only: the run\'s refresh still runs', async () => {
   const sq = shortsDb()
   sq.exec(`INSERT INTO ingest_usage (day, kind, n) VALUES ('${ptDay()}', 'refresh_target', 1000)`)

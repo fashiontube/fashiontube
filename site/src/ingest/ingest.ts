@@ -469,7 +469,7 @@ export type IngestReport = {
   discovered: number // new ids from feeds this run
   fetched: number
   fetch: Record<string, number> // outcome counts: label, live, skip:<reason>, later
-  live: { checked: number; ended: number; removed: number }
+  live: { checked: number; ended: number; removed: number; topic?: number; hidden?: number }
   label: { videos: number; requests: number; ok: number; missing: number; failed_requests: number; skipped: number; gave_up: number; in_tok: number; out_tok: number; usd: number }
   written: number // rows written to videos (labeled or final unlabeled)
   removed: number
@@ -873,7 +873,9 @@ async function phaseLive(env: IngestEnv, cfg: Cfg, yt: YouTube, rep: IngestRepor
         continue
       }
       const live = status === 'live' || status === 'upcoming'
-      const channelOnly = old.label_v ? null : live && L.LIVE_SHOP_RE.test(v!.title ?? '') ? 1 : 0
+      // unlabeled: a shopping title hides a live/upcoming stream; otherwise what phaseLiveTopic decided stays (null = keep)
+      // until the label of the ended stream writes its own value
+      const channelOnly = !old.label_v && live && L.LIVE_SHOP_RE.test(v!.title ?? '') ? 1 : null
       upd.push(updateFor(old, v!, now, status, channelOnly))
       if (!live && !old.label_v) {
         rep.live.ended++
@@ -889,6 +891,62 @@ async function phaseLive(env: IngestEnv, cfg: Cfg, yt: YouTube, rep: IngestRepor
   if (toLabel.length || toLive.length) stmts.push(stageStmt(db, [...toLabel, ...toLive]))
   if (stmts.length) await db.batch(stmts)
   for (const [why, list] of Object.entries(gone)) rep.live.removed += await removeVideos(env, list, why, rep)
+}
+
+// ---------------------------------------------------------------- phase 1b: live topic check
+
+// A live or upcoming stream has no label until it ends (the label needs the finished video), so the Live shelf and
+// /live used to show every stream of a listed channel, whatever it was about (seen 12-11: a fashion documentary
+// channel's premieres about Coca-Cola advertising on the home page). Here each one is asked once, by title and
+// description, whether it is about fashion at all: rel on the label's scale goes to fashion_relevance, and rel <= 1
+// makes it channel-only (off the Live shelf, /live and the feeds; still on its channel page and in search). The label
+// written when the stream ends replaces both. A row the model did not answer stays NULL and is asked again next run.
+const LIVE_TOPIC_PER_RUN = 20
+const LIVE_TOPIC_DAY = 300 // rows a day (ingest_usage live_topic); a normal day has a few dozen new streams
+const LIVE_TOPIC_DESC = 500
+export const LIVE_TOPIC_SYSTEM = `You check scheduled and live YouTube streams for a fashion video site. Each input line is one stream as JSON: id, channel, channel_kind, title, description (may be empty or cut).
+Decide what THE STREAM ITSELF is about, from its title and description. The channel is a fashion channel, but that alone does not make a stream fashion.
+rel:
+3 = clearly fashion or beauty: a runway show, a collection or product launch, a designer, model, brand, garment, textile, styling, makeup, skincare, hair, fragrance, jewelry, watches, a fashion event or award.
+2 = touches fashion or beauty, or cannot be told apart from it: a title that is only a brand, designer or collection name; a title with no stated subject (a bare "Live", "let's go live", a casual chat, a date, a test) on any channel; celebrity style, costume, retail.
+1 = clearly about something else: a music performance or concert, advertising or business history of non-fashion goods (drinks, tobacco, cars, food), spirituality, philosophy, ancient history, nature, science, travel, politics, sports, gaming, general documentaries, podcasts on unrelated subjects. A title that plainly names such a subject is 1 even when the description is empty.
+When a title could be a collection, show or brand name, answer 2.
+Reply with one JSON object per line and nothing else: {"id":"<id>","rel":<1|2|3>}`
+
+type TopicRow = { video_id: string; title: string | null; description: string | null; channel_name: string | null; category: string | null }
+
+async function phaseLiveTopic(env: IngestEnv, cfg: Cfg, usage: Usage, rep: IngestReport) {
+  const room = Math.min(LIVE_TOPIC_PER_RUN, LIVE_TOPIC_DAY - usage.get('live_topic'))
+  if (room <= 0 || !env.AI) return
+  const db = env.DB
+  // SEARCH videos USING INDEX idx_videos_live (live_status=?): the few dozen live/upcoming rows
+  const rows = await all<TopicRow>(db, `SELECT v.video_id, v.title, v.description, c.name AS channel_name, c.category
+    FROM videos v LEFT JOIN channels c ON c.channel_id = v.channel_id
+    WHERE v.live_status IN ('live', 'upcoming') AND v.label_v IS NULL AND v.fashion_relevance IS NULL AND v.channel_only = 0
+    ORDER BY COALESCE(v.scheduled_start, v.published_at) LIMIT ?1`, room)
+  if (!rows.length) return
+  const lines = rows.map((r) => JSON.stringify({ id: r.video_id, channel: r.channel_name ?? '', channel_kind: r.category ?? '',
+    title: r.title ?? '', description: L.cpSlice((r.description ?? '').replace(/\s+/g, ' '), LIVE_TOPIC_DESC) }))
+  let got: Map<string, Record<string, unknown>>
+  try {
+    got = L.parseReply((await callModel(env, cfg.model, LIVE_TOPIC_SYSTEM, lines.join('\n'))).text)
+  } catch (err) {
+    console.error('ingest live topic', errMsg(err))
+    return
+  }
+  const upd: { video_id: string; rel: number }[] = []
+  for (const r of rows) {
+    const rel = Number(got.get(r.video_id)?.rel)
+    if (rel === 1 || rel === 2 || rel === 3) upd.push({ video_id: r.video_id, rel })
+  }
+  usage.add('live_topic', rows.length)
+  rep.live.topic = upd.length
+  rep.live.hidden = upd.filter((u) => u.rel === 1).length
+  if (!upd.length) return
+  // still unlabeled and still live/upcoming: a stream that ended meanwhile is the label's
+  await db.prepare(`UPDATE videos SET fashion_relevance = j.rel, channel_only = CASE WHEN j.rel <= 1 THEN 1 ELSE videos.channel_only END
+    FROM (SELECT json_extract(value, '$.video_id') AS video_id, json_extract(value, '$.rel') AS rel FROM json_each(?1)) AS j
+    WHERE videos.video_id = j.video_id AND videos.label_v IS NULL AND videos.live_status IN ('live', 'upcoming')`).bind(JSON.stringify(upd)).run()
 }
 
 // ---------------------------------------------------------------- phase 2: discover
@@ -1497,6 +1555,7 @@ export async function runIngest(env: IngestEnv, o: RunOpts): Promise<IngestRepor
           ['live', () => phaseLive(env, cfg, yt, rep)],
           ['discover', () => (yt.left() >= 1 ? phaseDiscover(env, cfg, yt, usage, rep, { dry, only: o.channels, n: o.n, deep: o.deep }) : null)],
           ['fetch', () => phaseFetch(env, yt, rep)],
+          ['live_topic', () => phaseLiveTopic(env, cfg, usage, rep)], // after fetch: streams found by this run are asked at once
           ['label', () => phaseLabel(env, cfg, usage, rep)],
           ['refresh', () => (o.channels?.length ? null : phaseRefresh(env, cfg, yt, usage, rep))],
           // INGEST_SHORTS: new Shorts get YouTube units last (they are labeled by the next run's label phase)
