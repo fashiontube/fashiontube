@@ -42,7 +42,7 @@ This repository is a snapshot of a private working repository, rebuilt for each 
 - Before a pull request, from `site/`: `npx tsc --noEmit -p .` and `npm test`, then open the pages you changed with `npm run dev`, at phone width too. `npm run dev` is local only: no Cloudflare login, nothing remote.
 - What the public pages say has to stay true of the code. When a change alters a tool, a limit or what the site collects, update the `/agents` page (`site/src/access/page.tsx`), `site/public/llms.txt`, the README and the privacy page in the same change.
 - Nothing may download, re-host or draw over YouTube videos. Videos play in the official embedded player.
-- The database has little headroom. Read the rules in [`CLAUDE.md`](CLAUDE.md) before you change a query, and never point a load test at fashiontube.org.
+- Keep queries cheap. Read the rules in [`CLAUDE.md`](CLAUDE.md) before you change a query, and never point a load test at fashiontube.org.
 
 ## Licence
 

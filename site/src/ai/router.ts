@@ -37,6 +37,10 @@
 //   POST /admin/ingest     [?dry=1][&status=1][&channels=UC…,UC…][&n=][&deep=1]  bearer ADMIN_TOKEN -> one daily-update pass
 //                          (deep=1 with channels=: the 50 newest long uploads per channel from playlistItems, 1 unit each)
 //                          (src/ingest/ingest.ts); dry = RSS discovery + report only (no API units, no model, no writes)
+//   POST /admin/takedown   ?ids=ID,ID[&dry=1] | ?list=1  bearer ADMIN_TOKEN -> take videos down for good at a rights
+//                          holder's request (ingest.ts takedownVideos: removed like a gone video, and a staging row in
+//                          state 'takedown' that no ingest pass or export brings back); dry = what would go, nothing
+//                          written; list = every taken-down id. 409 busy while a daily-update pass holds the lock.
 //   POST /admin/agent-debug ?q=&lang=[&web=0]  bearer ADMIN_TOKEN -> the agent for one question with no Turnstile, quota or
 //                          cache (tokens still count toward AI_DAILY_TOKEN_BUDGET): the payload + debug {route, form,
 //                          strength, web, qlang, vector, emb (the read embedding profile), stages (ms per lookup / model
@@ -58,7 +62,7 @@ import type { Block, Kind, Play } from './answer'
 import { recordWanted, wantedKey, type BridgeHit } from './bridge-db'
 import { ogImages } from './og'
 import { encodeEvent, SSE_HEADERS, SSE_PAD } from './stream'
-import { ingestStatus, runIngest, type IngestEnv } from '../ingest/ingest'
+import { freeLock, ingestStatus, runIngest, takeLock, takedownVideos, TAKEDOWN, type IngestEnv } from '../ingest/ingest'
 import { sitemapStatus } from '../lib/sitemap'
 import { nameIndexStatus } from '../lib/name-index'
 import { embedStatus, embedTextsById, runEmbedJob, sameSecret } from './embed'
@@ -793,6 +797,34 @@ export function aiRouter(render: RenderPage) {
     const rep = await runIngest(env, { source: 'admin', dry, channels: channels.length ? channels : undefined, n: Number.isFinite(nq) ? Math.max(0, Math.min(nq, 500)) : undefined,
       deep: c.req.query('deep') === '1' })
     return c.json(rep, rep.ok ? 200 : 500)
+  })
+
+  // ---------------------------------------------------------------- takedowns (admin)
+  ai.post('/admin/takedown', async (c) => {
+    const env = aiEnv(c) as IngestEnv
+    const token = env.ADMIN_TOKEN
+    if (!token) return c.json({ error: 'not_found' }, 404)
+    const given = /^Bearer\s+(.+)$/i.exec(c.req.header('authorization') ?? '')?.[1]?.trim() ?? ''
+    if (!given || !(await sameSecret(given, token))) return c.json({ error: 'unauthorized' }, 401)
+    c.header('Cache-Control', 'no-store')
+    if (c.req.query('list') === '1') {
+      // SEARCH ingest_videos USING INDEX idx_ingest_videos_state (state=?)
+      const rows = (await env.DB.prepare(`SELECT video_id, channel_id, reason, updated_at FROM ingest_videos WHERE state = ?1 ORDER BY updated_at`).bind(TAKEDOWN).all()).results ?? []
+      return c.json({ takedowns: rows })
+    }
+    const raw = (c.req.query('ids') ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+    const bad = raw.filter((id) => !VIDEO_ID_RE.test(id))
+    if (!raw.length || bad.length || raw.length > 50) return c.json({ error: 'bad_request', hint: 'ids=<11-char video id>,… (at most 50)', bad }, 400)
+    const dry = c.req.query('dry') === '1'
+    if (dry) return c.json(await takedownVideos(env, raw, { dry: true }))
+    // the daily update's lock: a pass that read these rows before the takedown cannot write them back after it
+    const lock = await takeLock(env.DB, `takedown:${Date.now()}`)
+    if (!lock) return c.json({ error: 'busy', hint: 'a daily-update pass is running: try again in a few minutes' }, 409)
+    try {
+      return c.json(await takedownVideos(env, raw, { dry: false }))
+    } finally {
+      await freeLock(env.DB, lock).catch((err) => console.error('takedown lock', String(err)))
+    }
   })
 
   // ---------------------------------------------------------------- /ask page

@@ -6,8 +6,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import { apiVideo, fetchedAt, finalRow, ingestStatus, newReport, parseDuration, parseFeed, PRICE_IN, PRICE_OUT, ptDay, refreshReserve, removeVideos, runIngest, shortOutcome,
-  shortRow, touchIndexMeta, writeVideos } from './ingest.ts'
+import { apiVideo, fetchedAt, finalRow, ingestStatus, newReport, parseDuration, parseFeed, PRICE_IN, PRICE_OUT, pruneIngest, ptDay, refreshReserve, removeVideos, runIngest, shortOutcome,
+  shortRow, takedownVideos, takenDown, touchIndexMeta, writeShorts, writeVideos } from './ingest.ts'
 import {
   adjustEntity, blake2b, boilerplate, cjkSplit, cleanLabel, factsLine, fmtDuration, ftsRowid, isMedia, LABEL_SYSTEM_SHORTS, LABEL_SYSTEM_V2, labelView,
   liveStatus, newEntity, normEra, normHouse, normSeason, parseReply, shelfOf, shortView, slugify, userMessage, videoEntityRows, videoLine,
@@ -986,6 +986,70 @@ testAsync('INGEST_SHORTS on: Shorts staged, fetched after the refresh, labeled a
   const r4 = await w.run()
   assert.equal(r4.refresh.videos, 4)
   assert.deepEqual(w.q(`SELECT COUNT(*) AS n FROM videos WHERE is_short = 1 AND label_v = 'v2sw' AND shelf IS NULL AND fetched_at > '2026-11-01'`), [{ n: 4 }])
+})
+
+testAsync('takedown: dry run reports, the real one removes and blocks for good (feed, prune, staging, writes)', async () => {
+  const w = shortsWorld({ INGEST_SHORTS: '1' })
+  const quiet = [console.error, console.log]
+  console.error = () => {}
+  console.log = () => {}
+  try {
+    await w.run()
+    await w.run()
+    const onSite = () => w.q(`SELECT video_id FROM videos ORDER BY video_id`).map((r) => r.video_id)
+    const before = onSite()
+    assert.ok(before.includes(vid('L1')) && before.includes(vid('S1')))
+    assert.equal(w.q(`SELECT count FROM entities WHERE slug = 'dior'`)[0].count, 9)
+    const ids = [vid('L1'), vid('S1'), 'Zz0zzzzzzzz', 'not-an-id']
+    // dry: what would go, nothing written
+    const dry = await takedownVideos(w.env, ids, { dry: true })
+    assert.deepEqual(dry.items.map((i) => [i.video_id, i.on_site, i.is_short, i.channel_id, i.names.join(',')]), [
+      [vid('L1'), true, false, 'UCa', 'dior'], [vid('S1'), true, true, 'UCa', 'dior'], ['Zz0zzzzzzzz', false, null, null, ''],
+    ])
+    assert.deepEqual([dry.removed, dry.blocked], [0, 0])
+    assert.deepEqual(onSite(), before)
+    assert.equal(w.q(`SELECT COUNT(*) AS n FROM ingest_videos WHERE state = 'takedown'`)[0].n, 0)
+    // real: the rows go like a gone video (L1 is long and listed: −1 on its page and its channel), all three are blocked
+    const rep = await takedownVideos(w.env, ids, { dry: false })
+    assert.deepEqual([rep.removed, rep.blocked], [2, 3])
+    assert.deepEqual(onSite(), before.filter((id) => id !== vid('L1') && id !== vid('S1')))
+    assert.equal(w.q(`SELECT COUNT(*) AS n FROM video_fts WHERE video_id IN ('${vid('L1')}', '${vid('S1')}')`)[0].n, 0)
+    assert.equal(w.q(`SELECT COUNT(*) AS n FROM video_entities WHERE video_id IN ('${vid('L1')}', '${vid('S1')}')`)[0].n, 0)
+    assert.equal(w.q(`SELECT count FROM entities WHERE slug = 'dior'`)[0].count, 8)
+    assert.equal(w.q(`SELECT site_videos FROM channels WHERE channel_id = 'UCa'`)[0].site_videos, 5)
+    assert.deepEqual(w.q(`SELECT video_id, channel_id, state, reason FROM ingest_videos WHERE state = 'takedown' ORDER BY video_id`), [
+      { video_id: vid('L1'), channel_id: 'UCa', state: 'takedown', reason: 'takedown' },
+      { video_id: vid('S1'), channel_id: 'UCa', state: 'takedown', reason: 'takedown' },
+      { video_id: 'Zz0zzzzzzzz', channel_id: '', state: 'takedown', reason: 'takedown' },
+    ])
+    // another removal (e.g. the refresh finding it gone) does not turn it back into a skip that the prune would drop
+    await removeVideos(w.env, [{ video_id: vid('L1'), channel_id: 'UCa' }], 'gone', newReport('admin', false))
+    // the 04:00 prune drops skip rows after 180 days, never a takedown
+    w.sq.exec(`UPDATE ingest_videos SET updated_at = '2020-01-01T00:00:00Z'`)
+    await pruneIngest(w.db)
+    assert.equal(w.q(`SELECT COUNT(*) AS n FROM ingest_videos WHERE state = 'skip'`)[0].n, 0)
+    assert.equal((await takenDown(w.db, [vid('L1'), vid('S1'), 'Zz0zzzzzzzz', vid('L2')])).size, 3)
+    // the feeds still list L1 and S1: later passes (discovery, Shorts, refresh) never bring them back
+    w.sq.exec(`UPDATE videos SET fetched_at = '2026-10-20T00:00:00Z'`)
+    w.env.INGEST_REFRESH_MAX_PER_RUN = '50'
+    await w.run()
+    await w.run({ channels: ['UCa'], deep: true })
+    assert.ok(!onSite().includes(vid('L1')) && !onSite().includes(vid('S1')))
+    assert.equal(w.q(`SELECT COUNT(*) AS n FROM ingest_videos WHERE state = 'takedown'`)[0].n, 3)
+    // and a write that reaches one anyway (a pass that staged it before the takedown) leaves it out
+    const ch = { channel_id: 'UCa', name: 'A', tier: 'P', band_rank: 0, region: null, language: null }
+    const api = apiVideo({ id: vid('L1'), snippet: { channelId: 'UCa', title: 'back?', description: '', publishedAt: '2026-11-14T10:00:00Z', liveBroadcastContent: 'none' },
+      contentDetails: { duration: 'PT15M', caption: 'false' }, statistics: {}, status: { privacyStatus: 'public', embeddable: true, madeForKids: false } })
+    const lv = labelView(cleanLabel(LONG_LABEL)[0])
+    const r = newReport('admin', false)
+    await writeVideos(w.db, [finalRow(api, ch, lv, 'none', 'now')], r)
+    await writeShorts(w.db, [shortRow({ ...api, video_id: vid('S1') }, ch, shortView(cleanLabel(LONG_LABEL)[0]), 'now')], r)
+    assert.equal(r.written, 0)
+    assert.ok(!onSite().includes(vid('L1')) && !onSite().includes(vid('S1')))
+    assert.equal(w.q(`SELECT count FROM entities WHERE slug = 'dior'`)[0].count, 8)
+  } finally {
+    ;[console.error, console.log] = quiet
+  }
 })
 
 testAsync('INGEST_SHORTS caps and priority: its own daily label cap; no Shorts units while the refresh still needs them', async () => {

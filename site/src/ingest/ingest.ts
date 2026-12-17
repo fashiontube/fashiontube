@@ -46,7 +46,7 @@
 import { longIndexes } from '../ai/embed-model.ts'
 import { buildEmbedText } from '../ai/embed-text.ts'
 import { numVar, type AiBindings } from '../ai/types.ts'
-import { etDay } from '../lib/format.ts'
+import { etDay, VIDEO_ID_RE } from '../lib/format.ts'
 import * as L from './label.ts'
 
 export type IngestEnv = AiBindings & {
@@ -513,11 +513,82 @@ function stageStmt(db: D1Database, rows: Staged[]) {
     SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'),
       json_extract(value, '$[4]'), json_extract(value, '$[5]'), ?2, ?2 FROM json_each(?1) WHERE true
     ON CONFLICT(video_id) DO UPDATE SET channel_id = excluded.channel_id, state = excluded.state, reason = excluded.reason,
-      attempts = excluded.attempts, data = excluded.data, updated_at = excluded.updated_at`)
+      attempts = excluded.attempts, data = excluded.data, updated_at = excluded.updated_at
+    WHERE ingest_videos.state <> '${TAKEDOWN}' OR excluded.state = '${TAKEDOWN}'`)
     .bind(JSON.stringify(rows.map((r) => [r.video_id, r.channel_id, r.state, r.reason, r.attempts, r.data])), now)
 }
-const unstageStmt = (db: D1Database, ids: string[]) => db.prepare(`DELETE FROM ingest_videos WHERE video_id IN ${IN_IDS}`).bind(jsonIds(ids))
-const skipRow = (v: { video_id: string; channel_id: string }, reason: string): Staged => ({ ...v, state: 'skip', reason, attempts: 0, data: null })
+const unstageStmt = (db: D1Database, ids: string[]) => db.prepare(`DELETE FROM ingest_videos WHERE video_id IN ${IN_IDS} AND state <> '${TAKEDOWN}'`).bind(jsonIds(ids))
+const skipRow = (v: { video_id: string; channel_id: string }, reason: string, state = 'skip'): Staged => ({ ...v, state, reason, attempts: 0, data: null })
+
+// ---------------------------------------------------------------- takedowns (a rights holder's removal request)
+// A taken-down video keeps a staging row in state 'takedown' for good (no migration: ingest_videos as it is). Every way
+// back onto the site checks it:
+//   discovery (RSS, playlistItems fallback, deep)  a staged id is never "fresh" (phaseDiscover NOT EXISTS ingest_videos)
+//   fetch / label / Shorts phases                  read staging rows by their own states only ('fetch', 'label', ...)
+//   live re-check, 30-day refresh, live topic      UPDATE rows already in videos: a removed row is not there
+//   any write of a row                             writeVideos / writeShorts drop taken-down ids first (takenDown)
+//   staging writes                                 stageStmt never overwrites a takedown row, unstageStmt never deletes one
+//   the 04:00 prune                                deletes state 'skip' only
+//   the pipeline export (pipeline/export_d1.py)    its INSERTs into videos, video_fts and video_entities skip these ids
+// Lifting one: DELETE FROM ingest_videos WHERE video_id = '…' AND state = 'takedown' (the next feed poll finds it again
+// only while it is still in the channel's 15-entry feed).
+export const TAKEDOWN = 'takedown'
+
+/** The ids among these that were taken down (primary-key reads). */
+export async function takenDown(db: D1Database, ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set()
+  const rows = await all<{ video_id: string }>(db, `SELECT video_id FROM ingest_videos WHERE video_id IN ${IN_IDS} AND state = '${TAKEDOWN}'`, jsonIds(ids))
+  return new Set(rows.map((r) => r.video_id))
+}
+
+export type TakedownItem = {
+  video_id: string
+  channel_id: string | null
+  title: string | null
+  is_short: boolean | null
+  /** a row in videos now (it is what gets removed) */
+  on_site: boolean
+  /** its staging row before this call: "state:reason", or null */
+  staged: string | null
+  /** entity pages it is linked to (each loses 1 from its count when the video is listed and long) */
+  names: string[]
+}
+export type TakedownReport = { dry: boolean; items: TakedownItem[]; removed: number; blocked: number }
+
+/** Take videos down for good: removeVideos (row, FTS, entity links and counts, channel count, vectors) and a staging
+ *  row in state 'takedown' that no ingest path or export overwrites. dry = the report only, nothing written. Ids that
+ *  are not on the site are blocked all the same (channel_id from their staging row, else ''). */
+export async function takedownVideos(env: IngestEnv, ids: string[], o: { dry: boolean }): Promise<TakedownReport> {
+  const db = env.DB
+  const uniq = [...new Set(ids)].filter((id) => VIDEO_ID_RE.test(id))
+  if (!uniq.length) return { dry: o.dry, items: [], removed: 0, blocked: 0 }
+  const [rows, staged, links] = await Promise.all([
+    all<{ video_id: string; channel_id: string; title: string | null; is_short: number }>(db,
+      `SELECT video_id, channel_id, title, is_short FROM videos WHERE video_id IN ${IN_IDS}`, jsonIds(uniq)),
+    all<{ video_id: string; channel_id: string; state: string; reason: string | null }>(db,
+      `SELECT video_id, channel_id, state, reason FROM ingest_videos WHERE video_id IN ${IN_IDS}`, jsonIds(uniq)),
+    all<{ video_id: string; slug: string }>(db, `SELECT video_id, slug FROM video_entities WHERE video_id IN ${IN_IDS} ORDER BY slug`, jsonIds(uniq)),
+  ])
+  const byRow = new Map(rows.map((r) => [r.video_id, r]))
+  const byStage = new Map(staged.map((r) => [r.video_id, r]))
+  const items: TakedownItem[] = uniq.map((id) => {
+    const r = byRow.get(id)
+    const s = byStage.get(id)
+    return {
+      video_id: id,
+      channel_id: r?.channel_id ?? s?.channel_id ?? null,
+      title: r?.title ?? null,
+      is_short: r ? !!r.is_short : null,
+      on_site: !!r,
+      staged: s ? `${s.state}${s.reason ? `:${s.reason}` : ''}` : null,
+      names: links.filter((l) => l.video_id === id).map((l) => l.slug),
+    }
+  })
+  if (o.dry) return { dry: true, items, removed: 0, blocked: 0 }
+  const rep = newReport('admin', false)
+  const removed = await removeVideos(env, items.map((i) => ({ video_id: i.video_id, channel_id: i.channel_id ?? '' })), TAKEDOWN, rep, TAKEDOWN)
+  return { dry: false, items, removed, blocked: (await takenDown(db, uniq)).size }
+}
 
 // ---------------------------------------------------------------- D1: entities (incremental export_d1 rules)
 
@@ -682,8 +753,16 @@ const SITE_VIDEOS = `UPDATE channels SET site_videos = MAX(0, site_videos + j.n)
 
 type Final = { row: L.VideoRow & { fetched_at: string }; entities: L.VideoEntityRow[] }
 
+/** The last guard before a row is written: taken-down ids never reach videos (whatever path staged them). */
+async function withoutTakedowns(db: D1Database, items: Final[]): Promise<Final[]> {
+  if (!items.length) return items
+  const gone = await takenDown(db, items.map((i) => i.row.video_id))
+  return gone.size ? items.filter((i) => !gone.has(i.row.video_id)) : items
+}
+
 /** Write finished rows (labeled, or unlabeled live / label-failed) the way export_d1 would, entities included. */
 export async function writeVideos(db: D1Database, items: Final[], rep: IngestReport, extra: D1PreparedStatement[] = []) {
+  items = await withoutTakedowns(db, items)
   if (!items.length) {
     if (extra.length) await db.batch(extra)
     return
@@ -715,6 +794,7 @@ export async function writeVideos(db: D1Database, items: Final[], rep: IngestRep
 /** Write labeled Shorts the way export_d1.py --shorts-only does: is_short 1, links to existing entity pages only (a row
  *  already there loses its old links first), no pending names, no entity counts, no channels.site_videos. */
 export async function writeShorts(db: D1Database, items: Final[], rep: IngestReport, extra: D1PreparedStatement[] = []) {
+  items = await withoutTakedowns(db, items)
   if (!items.length) {
     if (extra.length) await db.batch(extra)
     return
@@ -737,7 +817,7 @@ export async function writeShorts(db: D1Database, items: Final[], rep: IngestRep
 }
 
 /** Take videos off the site: row, FTS row, entity links (−1 on pages), pending names, channel count, vectors. */
-export async function removeVideos(env: IngestEnv, vids: { video_id: string; channel_id: string }[], reason: string, rep: IngestReport) {
+export async function removeVideos(env: IngestEnv, vids: { video_id: string; channel_id: string }[], reason: string, rep: IngestReport, state = 'skip') {
   if (!vids.length) return 0
   const db = env.DB
   const ids = vids.map((v) => v.video_id)
@@ -752,7 +832,7 @@ export async function removeVideos(env: IngestEnv, vids: { video_id: string; cha
     db.prepare(`DELETE FROM video_fts WHERE rowid IN (SELECT CAST(value AS INTEGER) FROM json_each(?1))`).bind(JSON.stringify(rows.map((r) => L.ftsRowid(r.video_id)))),
     db.prepare(`DELETE FROM videos WHERE video_id IN ${IN_IDS}`).bind(jsonIds(rows.map((r) => r.video_id))),
     ...(perChannel.size ? [db.prepare(SITE_VIDEOS).bind(JSON.stringify([...perChannel]))] : []),
-    stageStmt(db, vids.map((v) => skipRow(v, reason))),
+    stageStmt(db, vids.map((v) => skipRow(v, reason, state))),
   ]
   await db.batch(stmts)
   // vectors: a long video leaves every bound long-video index (VEC_G256 = g256 today; src/ai/embed-model.ts),
@@ -1656,7 +1736,7 @@ export async function shortsDays(db: D1Database, from: string) {
   return out
 }
 
-/** 04:00 ET cron run: drop old skip memories, stale pending names and usage rows. */
+/** 04:00 ET cron run: drop old skip memories, stale pending names and usage rows. Takedown rows are never dropped. */
 export async function pruneIngest(db: D1Database) {
   const now = Date.now()
   await db.batch([

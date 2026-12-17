@@ -331,6 +331,18 @@ class Ent:
         return json.dumps(o, ensure_ascii=False, separators=(",", ":"))
 
 
+# Videos taken down at a rights holder's request (the Worker's POST /admin/takedown) keep a row in the D1 they are applied
+# to: ingest_videos, state 'takedown', kept for good. The INSERTs into videos, video_fts and video_entities skip those ids
+# there, so no export (full or --shorts-only) puts one back. The ids live in D1 only, never in this repository.
+TAKEDOWN_IDS = "SELECT video_id FROM ingest_videos WHERE state = 'takedown'"
+
+
+def rows_not_taken_down(cols: list[str], rows: list[str]) -> str:
+    """SELECT over a VALUES list that leaves out taken-down video ids (column<n> = the video_id column)."""
+    vid = f"column{cols.index('video_id') + 1}"
+    return ("SELECT * FROM (VALUES\n" + ",\n".join(rows) + f")\nWHERE {vid} NOT IN ({TAKEDOWN_IDS})")
+
+
 class SeedWriter:
     """Batched INSERT OR REPLACE writer, rotating files at max_bytes. Numbering is global.
     A stream is one (table, column list); `stream` names a second stream into the same table (the Shorts rows,
@@ -382,8 +394,11 @@ class SeedWriter:
             if "fetched_at" in st["cols"]:  # the Worker's 30-day refresh may have fetched the row since: newer wins
                 sets += (", fetched_at=CASE WHEN videos.fetched_at IS NULL OR excluded.fetched_at > videos.fetched_at "
                          "THEN excluded.fetched_at ELSE videos.fetched_at END")
-            stmt = (f"INSERT INTO videos ({','.join(st['cols'])}) VALUES\n" + ",\n".join(st["buf"])
+            stmt = (f"INSERT INTO videos ({','.join(st['cols'])})\n{rows_not_taken_down(st['cols'], st['buf'])}"
                     + f"\nON CONFLICT(video_id) DO UPDATE SET {sets};\n")
+        elif table in ("video_fts", "video_entities"):
+            stmt = (f"INSERT OR REPLACE INTO {table} ({','.join(st['cols'])})\n"
+                    + rows_not_taken_down(st["cols"], st["buf"]) + ";\n")
         else:
             stmt = f"INSERT OR REPLACE INTO {table} ({','.join(st['cols'])}) VALUES\n" + ",\n".join(st["buf"]) + ";\n"
         b = len(stmt.encode())
@@ -723,7 +738,7 @@ def short_links_sql(ids: list[str], links):
     def stmt():
         return ("INSERT OR REPLACE INTO video_entities (slug, video_id, type, role)\n"
                 "SELECT column1, column2, column3, column4 FROM (VALUES\n" + ",\n".join(buf)
-                + ")\nWHERE column1 IN (SELECT slug FROM entities);")
+                + f")\nWHERE column1 IN (SELECT slug FROM entities) AND column2 NOT IN ({TAKEDOWN_IDS});")
 
     for slug, vid, etype, role in links:
         row = "(" + ",".join(sql_lit(x) for x in (slug, vid, etype, role)) + ")"
